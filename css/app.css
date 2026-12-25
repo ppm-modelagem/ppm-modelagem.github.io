@@ -140,12 +140,14 @@ math { font-family: var(--math); } td math, th math { font-size: 1.15em; }
 .lost { max-width: 44rem; padding: 4rem max(1.5rem, calc((100vw - 1640px) / 2)); box-sizing: content-box; } .lost p { margin-top: 1rem; font-size: var(--t3); }
 .lost section { scroll-margin-top: 80px; } .lost section + section { margin-top: 3.5rem; padding-top: 2.5rem; border-top: 1px solid var(--rule); } .lost section h1 { font-size: var(--t5); } .lost h3 { margin-top: 1.75rem; } .lost ul { margin-top: .75rem; padding-left: 1.25rem; font-size: var(--t3); } .lost li + li { margin-top: .4rem; } .lost section h2 { margin-top: 1.75rem; } .lost section > h2:first-child { margin-top: 0; font-size: var(--t5); } .lost .jump { display: flex; gap: 1.25rem; margin: 0 0 1.5rem; }
 
+@media (min-width: 641px) { .brand img { width: 114px; height: auto; } }
 @media (max-width: 1239px) { .top { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; } .ranking { grid-column: 1; grid-row: auto; position: static; max-height: none; } }
 @media (max-width: 899px) {
   .shell { grid-template-columns: minmax(0, 1fr); } .data { position: static; height: auto; box-shadow: none; clip-path: none; padding: 1.25rem 1rem; } .grid-wrap { max-height: 260px; }
   main { padding: 1.5rem 1rem 2.5rem; min-height: 0; } h1 { font-size: 1.45rem; } .foot { grid-template-columns: minmax(0, 1fr); } .eq math { font-size: 1.35rem; } .bar { padding-inline: 1rem; } #menu { right: 1rem; } .lost { padding: 2.5rem 1rem; } .blank { padding: 2rem 0; }
   .grid input { height: 44px; font-size: 1rem; } .link, .btn.ghost { min-height: 44px; } #gen-box .btn, #gen-box input { height: 44px; font-size: 1rem; } .rank .l button { min-height: 44px; } .langs button, .btn, .seg button, .seg.main button { height: 44px; } select { height: 44px; font-size: 1rem; } .legend { margin-left: 0; }
 }
+@media (max-width: 400px) { .bar { gap: .75rem; } .tools { flex: none; gap: .5rem; } .brand img { flex: 0 1 auto; min-width: 0; max-width: 100%; height: auto; } .langs button { min-width: 34px; } .tools .btn { padding: 0 .7rem; } }
 @media (max-width: 640px) { .brand p { display: none; } .rank .opt { display: none; } .stats { columns: 1; } } @media (max-width: 480px) { .rank .opt2 { display: none; } .t:not(.rank) th, .t:not(.rank) td { padding-inline: .35rem; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
 @media print {
