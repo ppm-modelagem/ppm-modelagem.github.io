@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPM, Programa Prático de Modelagem: ajuste de curvas não lineares</title>
+<meta name="description" content="Ajuste 23 modelos não lineares aos seus dados de uma só vez e compare os resultados: Gompertz, Richards, Weibull, logístico, broken-line e outros. Com análise de crescimento.">
+<meta name="theme-color" content="#2f74b5">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://ppm-modelagem.github.io/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PPM">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:title" content="PPM, Programa Prático de Modelagem: ajuste de curvas não lineares">
+<meta property="og:description" content="Ajuste 23 modelos não lineares aos seus dados de uma só vez e compare os resultados: Gompertz, Richards, Weibull, logístico, broken-line e outros. Com análise de crescimento.">
+<meta property="og:url" content="https://ppm-modelagem.github.io/">
+<meta property="og:image" content="https://ppm-modelagem.github.io/img/compartilhar.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="PPM: gráfico com curvas ajustadas aos dados e o texto Ajuste 23 modelos aos seus dados">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">[{"@context": "https://schema.org", "@type": "WebSite", "name": "PPM", "alternateName": ["Programa Prático de Modelagem", "PPM Modelagem", "Practical Program for Modeling"], "url": "https://ppm-modelagem.github.io/", "inLanguage": ["pt-BR", "en", "es"]}, {"@context": "https://schema.org", "@type": "WebApplication", "name": "PPM", "url": "https://ppm-modelagem.github.io/", "applicationCategory": "EducationalApplication", "operatingSystem": "Web", "browserRequirements": "Requires JavaScript", "inLanguage": ["pt-BR", "en", "es"], "description": "Ajuste 23 modelos não lineares aos seus dados de uma só vez e compare os resultados: Gompertz, Richards, Weibull, logístico, broken-line e outros. Com análise de crescimento. Versão para a internet da planilha PPM, de Manoel Garcia Neto e Silvia Helena Venturoli Perri (FMVA Araçatuba, Unesp).", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "BRL"}, "creator": [{"@type": "Person", "name": "Manoel Garcia Neto", "affiliation": {"@type": "CollegeOrUniversity", "name": "Universidade Estadual Paulista (Unesp), FMVA Araçatuba"}}, {"@type": "Person", "name": "Silvia Helena Venturoli Perri", "affiliation": {"@type": "CollegeOrUniversity", "name": "Universidade Estadual Paulista (Unesp), FMVA Araçatuba"}}], "image": "https://ppm-modelagem.github.io/img/compartilhar.png"}]</script>
+<link rel="icon" href="favicon.ico" sizes="48x48">
+<link rel="icon" href="favicon-192.png" type="image/png" sizes="192x192">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/libre-franklin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#result" data-t="skip"></a>
+<header class="bar">
+  <div class="brand"><img src="img/logo-white.svg" alt="PPM" width="96" height="34"><p data-t="sub"></p></div>
+  <div class="tools">
+    <div class="langs" role="group" id="langs">
+      <button type="button" data-lang="pt" aria-label="Português">PT</button><button type="button" data-lang="en" aria-label="English">EN</button><button type="button" data-lang="es" aria-label="Español">ES</button>
+    </div>
+    <button type="button" class="btn light" id="dl" popovertarget="menu" disabled></button>
+    <div id="menu" popover></div>
+  </div>
+</header>
+<div class="shell">
+  <section class="data" aria-labelledby="h-data">
+    <div class="data-head"><h2 id="h-data" data-t="data"></h2><button type="button" class="link" id="clear" data-t="clear"></button></div>
+    <label class="field"><span data-t="example"></span><select id="examples"></select></label>
+    <p class="hint" data-t="paste"></p>
+    <div class="grid-wrap" tabindex="-1">
+      <table class="grid"><thead><tr><th scope="col"><span class="sr" data-t="row"></span></th><th scope="col"><input id="xname" maxlength="40" autocomplete="off"></th><th scope="col"><input id="yname" maxlength="40" autocomplete="off"></th></tr></thead><tbody id="rows"></tbody></table>
+    </div>
+    <p class="count" id="count" role="status"></p>
+    <div class="gen"><button type="button" class="link" id="gen" data-t="gen"></button><button type="button" class="link" id="ungen" data-t="ungen" hidden></button></div>
+  </section>
+  <main id="result" tabindex="-1"></main>
+</div>
+<footer class="foot">
+  <div><h2 data-t="about"></h2><p data-t="aboutd"></p></div>
+  <div><h2 data-t="cite"></h2><p>GARCIA-NETO, M.; PERRI, S. H. V. PPM: Programa prático para modelagem. <a href="https://sites.google.com/site/programapraticodemodelagem/">sites.google.com/site/programapraticodemodelagem</a></p>
+  <p><a href="https://ppfr-racoes.github.io/" data-t="sibling"></a></p>
+  <p><a href="acessibilidade.html" id="a11y" data-t="a11y"></a></p></div>
+  <p class="by" data-t="by"></p>
+</footer>
+<dialog id="gen-box" aria-labelledby="gen-h">
+  <form method="dialog" novalidate>
+    <h2 id="gen-h" data-t="gen"></h2>
+    <p class="hint" data-t="gend"></p>
+    <label class="field"><span data-t="model"></span><select id="gen-model"></select></label>
+    <div class="pair"><label class="field"><span data-t="genlo"></span><input id="gen-lo" inputmode="decimal" autocomplete="off"></label><label class="field"><span data-t="genhi"></span><input id="gen-hi" inputmode="decimal" autocomplete="off"></label></div>
+    <div class="pair"><label class="field"><span data-t="genn"></span><input id="gen-n" inputmode="numeric" autocomplete="off" value="50"></label><label class="field"><span data-t="gennoise"></span><input id="gen-noise" inputmode="decimal" autocomplete="off" value="10" aria-describedby="gen-help"></label></div>
+    <p class="hint" id="gen-help" data-t="genhelp"></p>
+    <p class="bad" id="gen-bad" role="alert"></p>
+    <div class="pair"><button type="submit" class="btn" value="go" data-t="gengo"></button><button type="button" class="btn ghost" id="gen-no" data-t="cancel"></button></div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+<noscript><p class="noscript">O PPM precisa de JavaScript para fazer os cálculos.</p></noscript>
+</body>
+</html>

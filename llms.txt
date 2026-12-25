@@ -1,0 +1,15 @@
+# PPM
+
+> Free web app that fits 23 nonlinear models to x and y data at once and ranks them by AICc (Portuguese, English, Spanish). Web version of the PPM workbook (Programa Prático de Modelagem), by Manoel Garcia Neto and Silvia Helena Venturoli Perri (FMVA Araçatuba, Unesp, Brazil). For researchers and graduate students.
+
+- Models: broken-line (linear and quadratic), saturation kinetics, logistic (3 and 4 parameters), Gompertz, Richards (4 and 5 parameters), Weibull, Gaussian, compartmental, Yang compartmental, RNB (models 1 and 2), Ørskov and McDonald, Ducatti (2 and 3 parameters), Nelson-Siegel, Nelson-Siegel-Svensson, Narushin-Takma, oscillatory, Huxley (2 and 3 parameters).
+- For each model: parameters, standard errors, 95% confidence intervals (Student's t), p-values, R2, adjusted R2, AICc, BIC, Qm and critical chi-square.
+- Growth analysis: velocity, acceleration, inflection point, growth, maintenance and metabolic forces, growth phases, kinetic energy.
+- Output: PNG or SVG figure, table for Excel, printable report, link with the data.
+- All computing happens in the browser. The data are not sent anywhere.
+
+## Pages
+
+- [Português](https://ppm-modelagem.github.io/?lang=pt)
+- [English](https://ppm-modelagem.github.io/?lang=en)
+- [Español](https://ppm-modelagem.github.io/?lang=es)
