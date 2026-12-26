@@ -30,11 +30,45 @@ export function qr(A, y, tol = 1e-9) {
   return { sse, beta: x.map((v, j) => v / s[j]), R, s, worst };
 }
 
+// The sum of squares of qr(A, y) alone, for the search: the same operations in the same order, so the same number to the
+// last bit, on columns that are reused from one trial to the next. `row` gives the columns at x. Null where qr would be, or a column is not finite.
+const pool = [];
+function trial(row, X, y, tol = 1e-9) {
+  const n = X.length; let m = 0;
+  for (let i = 0; i < n; i++) {
+    const a = row(X[i]);
+    if (!i) for (m = a.length; pool.length <= m;) pool.push(new Float64Array(0));
+    if (!i) for (let j = 0; j <= m; j++) if (pool[j].length < n) pool[j] = new Float64Array(n);
+    for (let j = 0; j < m; j++) { const z = a[j]; if (z - z !== 0) return null; pool[j][i] = z; }
+  }
+  const r = pool[m]; for (let i = 0; i < n; i++) r[i] = y[i];
+  let sse = 0;
+  for (let j = 0; j < m; j++) {
+    const v = pool[j]; let q = 0;
+    for (let i = 0; i < n; i++) q += v[i] * v[i];
+    q = Math.sqrt(q); if (!(q > 1e-150) || q === Infinity) return null;
+    if (j) {
+      let u = pool[0], d = 0; // each pass takes one column out of v and measures v against the next one
+      for (let i = 0; i < n; i++) { const z = v[i] / q; v[i] = z; d += u[i] * z; }
+      for (let s = 1; s < 2 * j; s++) { const w = pool[s % j]; let e = 0; for (let i = 0; i < n; i++) { const z = v[i] - d * u[i]; v[i] = z; e += w[i] * z; } u = w; d = e; }
+      q = 0; for (let i = 0; i < n; i++) { const z = v[i] - d * u[i]; v[i] = z; q += z * z; }
+    } else { const s = q; q = 0; for (let i = 0; i < n; i++) { const z = v[i] / s; v[i] = z; q += z * z; } }
+    q = Math.sqrt(q); if (!(q > tol)) return null;
+    let d = 0; for (let i = 0; i < n; i++) { const z = v[i] / q; v[i] = z; d += z * r[i]; }
+    sse = 0; for (let i = 0; i < n; i++) { const z = r[i] - d * v[i]; r[i] = z; sse += z * z; }
+  }
+  return sse;
+}
+
 export function nelderMead(f, x0, step, iters = 1500) {
   const n = x0.length; let S = [x0, ...x0.map((_, i) => x0.map((v, j) => i === j ? v + step[j] : v))].map(x => [f(x), x]);
+  let mark = null, since = 0, span = 1;
   for (let it = 0; it < iters; it++) {
     S.sort((a, b) => a[0] - b[0]);
     if (S[n][0] - S[0][0] <= 1e-14 * Math.abs(S[0][0]) && S[n][1].every((v, j) => Math.abs(v - S[0][1][j]) <= 1e-8 * (Math.abs(v) + 1e-8))) break;
+    // At the limit of the arithmetic the simplex goes round the same positions for ever. Each step depends only on the one before,
+    // so once a position comes back, the whole turns left to do are skipped: the answer is the one the last step would give.
+    since++; if (mark && S.every((v, i) => v === mark[i] || (v[0] === mark[i][0] && v[1].every((u, j) => Object.is(u, mark[i][1][j]))))) { iters = it + (iters - it) % since; mark = null; span = Infinity; if (it === iters) break; } else if (since >= span) { mark = S.slice(); since = 0; span *= 2; }
     const c = x0.map((_, j) => { let t = 0; for (let i = 0; i < n; i++) t += S[i][1][j]; return t / n; }), w = S[n][1];
     const at = k => { const x = c.map((v, j) => v + k * (w[j] - v)); return [f(x), x]; };
     const r = at(-1);
@@ -91,28 +125,26 @@ export function fit(m, data) {
   if (m.minX !== undefined && c.lo < m.minX) return { id: m.id, reason: 'negative' };
   if (n <= m.np || c.nx < m.np) return { id: m.id, reason: 'few' };
   const y = data.map(d => d[1]), stride = Math.max(1, Math.floor(n / 150));
-  const small = data.filter((_, i) => i % stride === 0 || i === n - 1), ySmall = small.map(d => d[1]);
+  const small = data.filter((_, i) => i % stride === 0 || i === n - 1), ySmall = small.map(d => d[1]), x = data.map(d => d[0]), xSmall = small.map(d => d[0]);
   let best = null;
   for (const s of m.signs ?? [1]) {
     const V = m.vars(c, s);
-    const solve = (t, D, Y) => {
-      for (let j = 0; j < t.length; j++) if (!(t[j] >= V[j][1] && t[j] <= V[j][2])) return null;
-      const A = D.map(d => m.phi(d[0], t, s, c));
-      for (const r of A) for (const v of r) if (!Number.isFinite(v)) return null;
-      return qr(A, Y);
+    const solve = (t, X, Y) => {
+      for (let j = 0; j < t.length; j++) if (!(t[j] >= V[j][1] && t[j] <= V[j][2])) return BAD;
+      return trial(m.phi(t, s, c), X, Y) ?? BAD;
     };
     let grid = [[]]; for (const v of V) grid = grid.flatMap(g => v[0].map(z => [...g, z]));
-    const step = V.map(v => (v[0].at(-1) - v[0][0]) / (v[0].length - 1) / 2), cost = t => solve(t, data, y)?.sse ?? BAD;
-    const starts = grid.map(t => [solve(t, small, ySmall)?.sse ?? BAD, t]).filter(g => g[0] < BAD).sort((a, b) => a[0] - b[0]);
+    const step = V.map(v => (v[0].at(-1) - v[0][0]) / (v[0].length - 1) / 2), cost = t => solve(t, x, y);
+    const starts = grid.map(t => [solve(t, xSmall, ySmall), t]).filter(g => g[0] < BAD).sort((a, b) => a[0] - b[0]);
     const chosen = []; // the best starts, kept apart from each other
     for (const g of starts) { if (chosen.length >= 7) break; if (chosen.every(q => q[1].some((v, j) => Math.abs(v - g[1][j]) > 2.5 * step[j]))) chosen.push(g); }
     if (starts[0] && !chosen.includes(starts[0])) chosen.unshift(starts[0]);
     // Long data sets are searched on a sample; the three best solutions are then finished on every point.
-    const few = t => solve(t, small, ySmall)?.sse ?? BAD, fine = step.map(v => v / 20);
+    const few = t => solve(t, xSmall, ySmall), fine = step.map(v => v / 20);
     const from = stride === 1 ? chosen.map(g => g[1]) : chosen.map(g => nelderMead(few, g[1], step)).sort((a, b) => a[0] - b[0]).slice(0, 3).map(g => g[1]);
     for (const t0 of from) {
       const a = nelderMead(cost, t0, stride === 1 ? step : fine), b = nelderMead(cost, a[1], fine);
-      if (b[0] < BAD && (!best || b[0] < best.sse)) best = { sse: b[0], t: b[1], s, V, beta: solve(b[1], data, y).beta };
+      if (b[0] < BAD && (!best || b[0] < best.sse)) best = { sse: b[0], t: b[1], s, V, beta: qr(x.map(m.phi(b[1], s, c)), y).beta };
     }
   }
   if (!best) return { id: m.id, reason: 'fail' };

@@ -15,14 +15,15 @@ const S = { lang: 'pt', rows: [], x: '', y: '', sel: null, cmp: [], res: null, p
 const t = () => UI[S.lang], li = () => LANGS.indexOf(S.lang), name = id => TEXT[id].n[li()];
 const axis = k => S[k].trim() || k, locale = () => ({ pt: 'pt-BR', en: 'en-US', es: 'es' })[S.lang];
 
+const formats = {}, format = (k, o) => formats[locale() + k] ??= new Intl.NumberFormat(locale(), o); // building a number format is slow and the tables show thousands of numbers: keep each one
 function fmt(v, d = 4) { // d significant digits; very large or small numbers in powers of ten
   if (v === null || v === undefined || !Number.isFinite(v)) return '';
   const a = Math.abs(v);
-  if (a && (a < 1e-3 || a >= 1e7)) { const [m, e] = v.toExponential(d - 1).split('e'); return `${Number(m).toLocaleString(locale(), { maximumFractionDigits: d - 1 })} × 10<sup>${Number(e)}</sup>`.replace(/-/g, '−'); }
-  return v.toLocaleString(locale(), a >= 10 ** (d - 1) ? { maximumFractionDigits: a >= 1e4 ? 0 : 1 } : { maximumSignificantDigits: d }).replace('-', '−');
+  if (a && (a < 1e-3 || a >= 1e7)) { const [m, e] = v.toExponential(d - 1).split('e'); return `${format('f' + (d - 1), { maximumFractionDigits: d - 1 }).format(Number(m))} × 10<sup>${Number(e)}</sup>`.replace(/-/g, '−'); }
+  const n = a >= 1e4 ? 0 : 1; return (a >= 10 ** (d - 1) ? format('f' + n, { maximumFractionDigits: n }) : format('s' + d, { maximumSignificantDigits: d })).format(v).replace('-', '−');
 }
-const fixed = (v, n) => v === null ? '' : v.toLocaleString(locale(), { minimumFractionDigits: n, maximumFractionDigits: n }).replace('-', '−');
-const tick = v => Math.abs(v) >= 1e7 || (v && Math.abs(v) < 1e-4) ? v.toExponential().replace('e+', 'e').replace('.', S.lang === 'en' ? '.' : ',').replace(/-/g, '−') : v.toLocaleString(locale(), { maximumFractionDigits: 8 }).replace('-', '−');
+const fixed = (v, n) => v === null ? '' : format('n' + n, { minimumFractionDigits: n, maximumFractionDigits: n }).format(v).replace('-', '−');
+const tick = v => Math.abs(v) >= 1e7 || (v && Math.abs(v) < 1e-4) ? v.toExponential().replace('e+', 'e').replace('.', S.lang === 'en' ? '.' : ',').replace(/-/g, '−') : format('f8', { maximumFractionDigits: 8 }).format(v).replace('-', '−');
 const pval = p => p < 1e-4 ? '< ' + (.0001).toLocaleString(locale(), { maximumFractionDigits: 4 }) : fixed(p, 4);
 const r2 = v => fixed(v, v > .999 ? 6 : 4); // near 1, four decimals would hide the differences
 const cellText = v => String(v).replace('.', S.lang === 'en' ? '.' : ',');
@@ -52,24 +53,29 @@ function load(rows, x = '', y = '', g = null) {
   $('#xname').value = x; $('#yname').value = y; drawRows(); changed(0);
 }
 
-/* fitting, in a worker; typing again discards the run in progress */
-let worker, job = 0;
+/* fitting, in a few workers side by side, one model at a time each; typing again discards the run in progress */
+const SLOW = ['r5', 'nss', 'nt', 'ri', 'cm', 'nm', 'l3', 'gz'], rankOf = i => (SLOW.indexOf(MODELS[i].id) + 1) || 99, ORDER = MODELS.map((_, i) => i).sort((a, b) => rankOf(a) - rankOf(b)); // the longest first, so no worker is left alone with one at the end
+const CREW = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), hire = () => Array.from({ length: CREW }, () => new Worker(new URL('../engine/worker.js', import.meta.url), { type: 'module' }));
+let crew = hire(), fitting = false, job = 0;
 function run() {
-  const P = S.points, nx = new Set(P.map(p => p[0])).size; worker?.terminate(); worker = null; job++;
+  const P = S.points, nx = new Set(P.map(p => p[0])).size; if (fitting) { crew.forEach(w => w.terminate()); crew = hire(); fitting = false; } job++;
   if (!P.length || P.length < MIN || nx < 3) { S.state = P.length ? 'few' : 'empty'; S.res = null; return render(); }
   if (P.every(p => p[1] === P[0][1])) { S.state = 'flat'; S.res = null; return render(); }
   const mine = job; S.done = 0; S.state = 'busy'; S.res ? $('#result').classList.add('busy') : render();
-  worker = new Worker(new URL('../engine/worker.js', import.meta.url), { type: 'module' });
-  worker.onerror = () => { if (mine === job) { S.state = 'fail'; S.res = null; render(); } };
-  worker.onmessage = ({ data }) => {
-    if (mine !== job) return;
-    if (data.progress) { S.done = data.progress; const m = $('.meter i'); if (m) m.style.transform = `scaleX(${S.done})`; return; }
-    if (data.error) return worker.onerror();
-    S.res = rank(data.results); S.state = S.res.ranked.length ? 'ok' : 'fail';
+  const results = new Array(MODELS.length), queue = ORDER.slice(); let left = MODELS.length; fitting = true;
+  const next = w => { if (queue.length) w.postMessage({ job, i: queue.shift(), points: P }); };
+  const fail = () => { if (mine === job && fitting) { crew.forEach(w => w.terminate()); crew = hire(); fitting = false; S.state = 'fail'; S.res = null; render(); } };
+  const got = (w, data) => {
+    if (mine !== job || !fitting) return;
+    if (data.error) return fail();
+    results[data.i] = data.r; next(w);
+    if (--left) { S.done = 1 - left / MODELS.length; const m = $('.meter i'); if (m) m.style.transform = `scaleX(${S.done})`; return; }
+    fitting = false;
+    S.res = rank(results); S.state = S.res.ranked.length ? 'ok' : 'fail';
     if (!S.res.ranked.some(r => r.id === S.sel)) S.sel = S.res.ranked[0]?.id;
     S.cmp = S.cmp.filter(c => c !== S.sel && S.res.ranked.some(r => r.id === c)); render(true);
   };
-  worker.postMessage({ job, points: P });
+  for (const w of crew) { w.onerror = fail; w.onmessage = e => got(w, e.data); next(w); }
 }
 
 /* result */
