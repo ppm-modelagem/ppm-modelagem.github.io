@@ -7,7 +7,7 @@ import { EXAMPLES } from './examples.js';
 import { mainChart, residChart, paperChart, esc } from './chart.js';
 import { growthPart, forcePart, drawGrowth, growthRows, paperGrowth, refs } from './growthview.js';
 import { mathml } from './mathml.js';
-import { number, cells } from './parse.js';
+import { number as parse, rewrite, pasted, cells } from './parse.js';
 
 const $ = s => document.querySelector(s), MAX = 1000, MIN = 5, KEY = 'ppm-data';
 const CMP = [{ color: '#d9601a', dash: '9 6' }, { color: '#12a07a', dash: '2 6' }];
@@ -26,6 +26,7 @@ const fixed = (v, n) => v === null ? '' : format('n' + n, { minimumFractionDigit
 const tick = v => Math.abs(v) >= 1e7 || (v && Math.abs(v) < 1e-4) ? v.toExponential().replace('e+', 'e').replace('.', S.lang === 'en' ? '.' : ',').replace(/-/g, '−') : format('f8', { maximumFractionDigits: 8 }).format(v).replace('-', '−');
 const pval = p => p < 1e-4 ? '< ' + (.0001).toLocaleString(locale(), { maximumFractionDigits: 4 }) : fixed(p, 4);
 const r2 = v => fixed(v, v > .999 ? 6 : 4); // near 1, four decimals would hide the differences
+const en = () => S.lang === 'en', number = s => parse(s, en());
 const cellText = v => String(v).replace('.', S.lang === 'en' ? '.' : ',');
 
 /* data table */
@@ -44,7 +45,7 @@ function count() {
 let timer, source = null;
 function changed(delay = 350) {
   read(); count(); clearTimeout(timer);
-  try { localStorage.setItem(KEY, JSON.stringify({ x: S.x, y: S.y, g: S.gen, rows: S.rows.filter(r => r.some(c => c.trim())) })); } catch { /* private mode: the data stay on the page only */ }
+  try { localStorage.setItem(KEY, JSON.stringify({ l: S.lang, x: S.x, y: S.y, g: S.gen, rows: S.rows.filter(r => r.some(c => c.trim())) })); } catch { /* private mode: the data stay on the page only */ }
   timer = setTimeout(run, delay);
 }
 function load(rows, x = '', y = '', g = null) {
@@ -190,7 +191,8 @@ const ACTIONS = {
 
 /* language and events */
 function setLang(l, redraw = true) {
-  S.lang = l; try { localStorage.setItem('ppm-lang', l); } catch { /* not kept in private mode */ }
+  const was = en(); S.lang = l; for (const rows of [S.rows, source?.back[0], undo?.[0]]) rows?.forEach(r => r.forEach((c, j) => { r[j] = rewrite(c, was, en()); })); // the numbers already in the table change their decimal mark too
+  try { localStorage.setItem('ppm-lang', l); } catch { /* not kept in private mode */ }
   const T = t(); document.documentElement.lang = locale(); document.title = T.title; document.querySelectorAll('[data-t]').forEach(e => { e.textContent = T[e.dataset.t]; });
   $('#langs').setAttribute('aria-label', T.lang); document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === l)); $('#dl').textContent = T.dl; $('#a11y').href = `acessibilidade.html#${l}`;
   for (const k of ['x', 'y']) { const i = $(`#${k}name`); i.placeholder = k; i.setAttribute('aria-label', T[k + 'name']); }
@@ -232,7 +234,7 @@ $('#rows').addEventListener('keydown', e => {
   const n = $(`#rows input[data-r="${+e.target.dataset.r + d}"][data-c="${e.target.dataset.c}"]`); if (n) { e.preventDefault(); n.focus(); n.select(); }
 });
 document.querySelector('.grid').addEventListener('paste', e => {
-  const g = cells(e.clipboardData.getData('text')); if (g.length < 2 && (g[0]?.length ?? 0) < 2) return;
+  const g = pasted(cells(e.clipboardData.getData('text')), en()); if (g.length < 2 && (g[0]?.length ?? 0) < 2) return;
   e.preventDefault(); undo = null;
   let r = +(e.target.dataset.r ?? 0), c = +(e.target.dataset.c ?? 0); const wide = g.some(q => q.length > 1), first = g[0];
   if (wide) c = 0;
@@ -266,6 +268,6 @@ setLang(LANGS.includes(ask) ? ask : 'en', false);
 let start = null;
 try {
   if (location.hash.startsWith('#d=')) { const d = JSON.parse(b64.dec(location.hash.slice(3))), p = d.p.map(Number); if (p.every(Number.isFinite)) start = [Array.from({ length: p.length / 2 }, (_, i) => [cellText(p[2 * i]), cellText(p[2 * i + 1])]), String(d.x ?? ''), String(d.y ?? ''), d.g]; history.replaceState(null, '', location.pathname + location.search); }
-  else { const d = JSON.parse(saved(KEY)); if (d?.rows?.length) start = [d.rows, d.x, d.y, d.g]; }
+  else { const d = JSON.parse(saved(KEY)); if (d?.rows?.length) start = [d.rows.map(r => r.map(c => rewrite(String(c ?? ''), d.l === 'en', en()))), d.x, d.y, d.g]; }
 } catch { /* broken link or storage: open the example */ }
 if (start) load(...start); else { $('#examples').value = '0'; openExample(0); }
