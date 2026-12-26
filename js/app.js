@@ -256,6 +256,9 @@ $('#result').addEventListener('pointerover', e => heat(e, true)); $('#result').a
 $('#result').addEventListener('focusin', e => heat(e, true)); $('#result').addEventListener('focusout', e => heat(e, false));
 let width = innerWidth; addEventListener('resize', () => { if (innerWidth !== width && S.res) { width = innerWidth; drawChart(); drawDetail(); } });
 
+/* "Como usar": the step-by-step guide, loaded when asked for */
+$('#howto')?.addEventListener('click', () => import('./guide.js').then(g => g.open(S.lang)));
+
 /* start: shared link, then the last data on this device, then an example */
 const saved = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const ask = new URLSearchParams(location.search).get('lang') ?? saved('ppm-lang') ?? navigator.language.slice(0, 2);
