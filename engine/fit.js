@@ -62,22 +62,23 @@ function trial(row, X, y, tol = 1e-9) {
 
 export function nelderMead(f, x0, step, iters = 1500) {
   const n = x0.length; let S = [x0, ...x0.map((_, i) => x0.map((v, j) => i === j ? v + step[j] : v))].map(x => [f(x), x]);
-  let mark = null, since = 0, span = 1;
+  let mark = null, since = 0, span = 1, whole = true; const c = new Array(n); // whole: every vertex is new, not only the last
+  const at = (k, w) => { const x = new Array(n); for (let j = 0; j < n; j++) x[j] = c[j] + k * (w[j] - c[j]); return [f(x), x]; };
   for (let it = 0; it < iters; it++) {
-    S.sort((a, b) => a[0] - b[0]);
+    if (whole) { S.sort((a, b) => a[0] - b[0]); whole = false; }
+    else { const v = S[n]; let i = n; while (i > 0 && S[i - 1][0] > v[0]) { S[i] = S[i - 1]; i--; } S[i] = v; } // only the last one changed: it goes where a sort would put it
     if (S[n][0] - S[0][0] <= 1e-14 * Math.abs(S[0][0]) && S[n][1].every((v, j) => Math.abs(v - S[0][1][j]) <= 1e-8 * (Math.abs(v) + 1e-8))) break;
     // At the limit of the arithmetic the simplex goes round the same positions for ever. Each step depends only on the one before,
     // so once a position comes back, the whole turns left to do are skipped: the answer is the one the last step would give.
     since++; if (mark && S.every((v, i) => v === mark[i] || (v[0] === mark[i][0] && v[1].every((u, j) => Object.is(u, mark[i][1][j]))))) { iters = it + (iters - it) % since; mark = null; span = Infinity; if (it === iters) break; } else if (since >= span) { mark = S.slice(); since = 0; span *= 2; }
-    const c = x0.map((_, j) => { let t = 0; for (let i = 0; i < n; i++) t += S[i][1][j]; return t / n; }), w = S[n][1];
-    const at = k => { const x = c.map((v, j) => v + k * (w[j] - v)); return [f(x), x]; };
-    const r = at(-1);
-    if (r[0] < S[0][0]) { const e = at(-2); S[n] = e[0] < r[0] ? e : r; }
+    for (let j = 0; j < n; j++) { let t = 0; for (let i = 0; i < n; i++) t += S[i][1][j]; c[j] = t / n; }
+    const w = S[n][1], r = at(-1, w);
+    if (r[0] < S[0][0]) { const e = at(-2, w); S[n] = e[0] < r[0] ? e : r; }
     else if (r[0] < S[n - 1][0]) S[n] = r;
     else {
-      const k = at(r[0] < S[n][0] ? -.5 : .5);
+      const k = at(r[0] < S[n][0] ? -.5 : .5, w);
       if (k[0] < Math.min(r[0], S[n][0])) S[n] = k;
-      else S = S.map((v, i) => { if (!i) return v; const x = v[1].map((u, j) => (u + S[0][1][j]) / 2); return [f(x), x]; });
+      else whole = true, S = S.map((v, i) => { if (!i) return v; const x = v[1].map((u, j) => (u + S[0][1][j]) / 2); return [f(x), x]; });
     }
   }
   return S.sort((a, b) => a[0] - b[0])[0];

@@ -43,7 +43,7 @@ function count() {
   $('#count').innerHTML = `<b>${t().count(S.points.length)}</b>${S.bad ? ' ' + t().badcells(S.bad) : ''}${S.over ? ' ' + t().over : ''}`;
 }
 let timer, source = null;
-function changed(delay = 350) {
+function changed(delay = 200) {
   read(); count(); clearTimeout(timer);
   try { localStorage.setItem(KEY, JSON.stringify({ l: S.lang, x: S.x, y: S.y, g: S.gen, rows: S.rows.filter(r => r.some(c => c.trim())) })); } catch { /* private mode: the data stay on the page only */ }
   timer = setTimeout(run, delay);
