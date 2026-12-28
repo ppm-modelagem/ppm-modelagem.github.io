@@ -29,6 +29,7 @@
 <link rel="stylesheet" href="css/app.css">
 <link rel="modulepreload" href="engine/models.js"><link rel="modulepreload" href="engine/fit.js"><link rel="modulepreload" href="engine/stats.js"><link rel="modulepreload" href="engine/growth.js"><link rel="modulepreload" href="engine/generate.js"><link rel="modulepreload" href="js/text.js"><link rel="modulepreload" href="js/examples.js"><link rel="modulepreload" href="js/chart.js"><link rel="modulepreload" href="js/growthview.js"><link rel="modulepreload" href="js/mathml.js"><link rel="modulepreload" href="js/parse.js">
 <script type="module" src="js/app.js"></script>
+<script type="module" src="js/citar.js"></script>
 </head>
 <body>
 <a class="skip" href="#result" data-t="skip"></a>
@@ -58,7 +59,7 @@
 </div>
 <footer class="foot">
   <div><h2 data-t="about"></h2><p data-t="aboutd"></p></div>
-  <div><h2 data-t="cite"></h2><p>GARCIA-NETO, M.; PERRI, S. H. V. PPM: Programa prático para modelagem. <a href="https://sites.google.com/site/programapraticodemodelagem/">sites.google.com/site/programapraticodemodelagem</a></p>
+  <div><h2 data-t="cite"></h2><p id="citacao" lang="pt-BR">GARCIA NETO, Manoel; PERRI, Silvia Helena Venturoli. <strong>PPM</strong>: programa prático de modelagem. Araçatuba, 2026. Disponível em: <a href="https://ppm-modelagem.github.io/">https://ppm-modelagem.github.io/</a>.</p><p><button type="button" class="btn ghost" id="citar" hidden></button> <span id="citar-ok" role="status"></span></p>
   <p><a href="https://ppfr-racoes.github.io/" data-t="sibling"></a></p>
   <p><a href="https://ppfm-growth.github.io/" lang="pt-BR">PPFM, Programa Prático para Modelagem de Forças</a></p>
   <p><a href="https://ppo-otimizacao.github.io/" lang="pt-BR">PPO, Programa Prático de Otimização</a></p>
