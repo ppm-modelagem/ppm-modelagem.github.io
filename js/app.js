@@ -1,5 +1,6 @@
-import { BY_ID, MODELS } from '../engine/models.js';
-import { rank } from '../engine/fit.js';
+import { BY_ID, MODELS, USES } from '../engine/models.js';
+import { rank, context } from '../engine/fit.js';
+import { valueAt, extreme, whereIs, reach } from '../engine/calc.js';
 import { growth } from '../engine/growth.js';
 import { generate } from '../engine/generate.js';
 import { TEXT, UI, LANGS, GROW } from './text.js';
@@ -11,7 +12,8 @@ import { number as parse, rewrite, pasted, cells } from './parse.js';
 
 const $ = s => document.querySelector(s), MAX = 1000, MIN = 5, KEY = 'ppm-data';
 const CMP = [{ color: '#d9601a', dash: '9 6' }, { color: '#12a07a', dash: '2 6' }];
-const S = { lang: 'pt', rows: [], x: '', y: '', sel: null, cmp: [], res: null, points: [], state: 'empty', done: 0, bad: 0, over: false, view: 'fit', force: 'growth', gen: null };
+const S = { lang: 'pt', rows: [], x: '', y: '', sel: null, cmp: [], res: null, points: [], state: 'empty', done: 0, bad: 0, over: false, view: 'fit', force: 'growth', gen: null, out: [], use: 'all', all: [], band: { ci: false, pi: false }, calc: { x: '', y: '', part: '95', base: 'max' } };
+// S.points: the points of the fit; S.out: those left out of it, each [x, y, row]
 const t = () => UI[S.lang], li = () => LANGS.indexOf(S.lang), name = id => TEXT[id].n[li()];
 const axis = k => S[k].trim() || k, locale = () => ({ pt: 'pt-BR', en: 'en-US', es: 'es' })[S.lang];
 
@@ -30,32 +32,42 @@ const en = () => S.lang === 'en', number = s => parse(s, en());
 const cellText = v => String(v).replace('.', S.lang === 'en' ? '.' : ',');
 
 /* data table */
-const rowHTML = (r, i) => `<tr><th scope="row">${i + 1}</th>${[0, 1].map(j => `<td><input inputmode="decimal" autocomplete="off" data-r="${i}" data-c="${j}" aria-label="${esc(axis(j ? 'y' : 'x'))}, ${t().row} ${i + 1}" value="${esc(r[j])}"${r[j].trim() && Number.isNaN(number(r[j])) ? ' aria-invalid="true"' : ''}></td>`).join('')}</tr>`;
+const rowHTML = (r, i) => `<tr${r.off ? ' class="off"' : ''}><th scope="row"><button type="button" tabindex="-1" data-off="${i}" aria-pressed="${!!r.off}" aria-label="${esc(t().offrow(i + 1))}">${i + 1}</button></th>${[0, 1].map(j => `<td><input inputmode="decimal" autocomplete="off" data-r="${i}" data-c="${j}" aria-label="${esc(axis(j ? 'y' : 'x'))}, ${t().row} ${i + 1}" value="${esc(r[j])}"${r[j].trim() && Number.isNaN(number(r[j])) ? ' aria-invalid="true"' : ''}></td>`).join('')}</tr>`;
 function drawRows() {
   while (S.rows.length < 12 || (S.rows.length < MAX && S.rows.at(-1).some(c => c.trim()))) S.rows.push(['', '']);
   $('#rows').innerHTML = S.rows.map(rowHTML).join('');
 }
 function read() {
-  S.points = []; S.bad = 0;
-  for (const r of S.rows) { const [a, b] = r.map(number); if (Number.isFinite(a) && Number.isFinite(b)) S.points.push([a, b]); else if (r.some(c => c.trim())) S.bad++; }
+  S.points = []; S.out = []; S.bad = 0;
+  for (const [i, r] of S.rows.entries()) { const [a, b] = r.map(number); if (Number.isFinite(a) && Number.isFinite(b)) (r.off ? S.out : S.points).push([a, b, i]); else if (r.some(c => c.trim())) S.bad++; }
 }
 function count() {
-  $('#count').innerHTML = `<b>${t().count(S.points.length)}</b>${S.bad ? ' ' + t().badcells(S.bad) : ''}${S.over ? ' ' + t().over : ''}`;
+  $('#count').innerHTML = `<b>${t().count(S.points.length)}</b>${S.bad ? ' ' + t().badcells(S.bad) : ''}${S.over ? ' ' + t().over : ''}${S.out.length ? ` ${t().outn(S.out.length)} <button type="button" class="link" id="keepall">${t().all}</button>` : ''}`;
 }
+// leaves a point out of the fit, or brings it back; the data stay in the table
+function toggle(i, off = !S.rows[i].off) {
+  if (!S.rows[i].some(c => c.trim())) return; S.rows[i].off = off; undo = null;
+  const tr = $('#rows').rows[i]; tr.classList.toggle('off', off); tr.querySelector('button').setAttribute('aria-pressed', off); changed(0);
+}
+const kept = () => { const rows = S.rows.filter(r => r.some(c => c.trim())); return { rows, o: rows.flatMap((r, i) => r.off ? [i] : []) }; };
 let timer, source = null;
 function changed(delay = 200) {
   read(); count(); clearTimeout(timer);
-  try { localStorage.setItem(KEY, JSON.stringify({ l: S.lang, x: S.x, y: S.y, g: S.gen, rows: S.rows.filter(r => r.some(c => c.trim())) })); } catch { /* private mode: the data stay on the page only */ }
+  try { localStorage.setItem(KEY, JSON.stringify({ l: S.lang, x: S.x, y: S.y, g: S.gen, u: S.use, ...kept() })); } catch { /* private mode: the data stay on the page only */ }
   timer = setTimeout(run, delay);
 }
 function load(rows, x = '', y = '', g = null) {
   S.gen = TEXT[g] ? g : null; source = null; $('#ungen').hidden = true;
-  S.over = rows.length > MAX; S.rows = rows.slice(0, MAX).map(r => [String(r[0] ?? ''), String(r[1] ?? '')]); S.x = x; S.y = y; S.sel = null; S.cmp = [];
-  $('#xname').value = x; $('#yname').value = y; drawRows(); changed(0);
+  S.over = rows.length > MAX; S.rows = rows.slice(0, MAX).map(r => Object.assign([String(r[0] ?? ''), String(r[1] ?? '')], { off: !!r.off })); S.x = x; S.y = y; S.sel = null; S.cmp = [];
+  $('#xname').value = x; $('#yname').value = y; names(); drawRows(); changed(0);
 }
 
+// the names of the axes at the top of the table: smaller letters when they do not fit, and the whole name on hover
+const names = () => { const both = [$('#xname'), $('#yname')], as = c => both.forEach(e => { e.className = c; e.title = e.value; }); as(''); for (const c of ['long', 'longer']) if (both.some(e => e.scrollWidth > e.clientWidth)) as(c); };
+document.fonts?.ready.then(names);
+
 /* fitting, in a few workers side by side, one model at a time each; typing again discards the run in progress */
-const SLOW = ['r5', 'nss', 'nt', 'ri', 'cm', 'nm', 'l3', 'gz'], rankOf = i => (SLOW.indexOf(MODELS[i].id) + 1) || 99, ORDER = MODELS.map((_, i) => i).sort((a, b) => rankOf(a) - rankOf(b)); // the longest first, so no worker is left alone with one at the end
+const SLOW = ['r5', 's2', 'di', 'nss', 'nt', 'ri', 'cm', 'nm', 'l3', 'gz'], rankOf = i => (SLOW.indexOf(MODELS[i].id) + 1) || 99, ORDER = MODELS.map((_, i) => i).sort((a, b) => rankOf(a) - rankOf(b)); // the longest first, so no worker is left alone with one at the end
 const CREW = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), hire = () => Array.from({ length: CREW }, () => new Worker(new URL('../engine/worker.js', import.meta.url), { type: 'module' }));
 let crew = hire(), fitting = false, job = 0;
 function run() {
@@ -64,7 +76,7 @@ function run() {
   if (P.every(p => p[1] === P[0][1])) { S.state = 'flat'; S.res = null; return render(); }
   const mine = job; S.done = 0; S.state = 'busy'; S.res ? $('#result').classList.add('busy') : render();
   const results = new Array(MODELS.length), queue = ORDER.slice(); let left = MODELS.length; fitting = true;
-  const next = w => { if (queue.length) w.postMessage({ job, i: queue.shift(), points: P }); };
+  const next = w => { if (queue.length) w.postMessage({ job, i: queue.shift(), points: P.map(p => [p[0], p[1]]) }); };
   const fail = () => { if (mine === job && fitting) { crew.forEach(w => w.terminate()); crew = hire(); fitting = false; S.state = 'fail'; S.res = null; render(); } };
   const got = (w, data) => {
     if (mine !== job || !fitting) return;
@@ -72,45 +84,55 @@ function run() {
     results[data.i] = data.r; next(w);
     if (--left) { S.done = 1 - left / MODELS.length; const m = $('.meter i'); if (m) m.style.transform = `scaleX(${S.done})`; return; }
     fitting = false;
-    S.res = rank(results); S.state = S.res.ranked.length ? 'ok' : 'fail';
-    if (!S.res.ranked.some(r => r.id === S.sel)) S.sel = S.res.ranked[0]?.id;
-    S.cmp = S.cmp.filter(c => c !== S.sel && S.res.ranked.some(r => r.id === c)); render(true);
+    S.all = results; choose(); render(true);
   };
   for (const w of crew) { w.onerror = fail; w.onmessage = e => got(w, e.data); next(w); }
 }
+
+// Ranks the fitted models of the chosen purpose. Nothing is fitted again.
+function choose() {
+  S.res = rank(S.use === 'all' ? S.all : S.all.filter(r => USES[S.use].includes(r.id))); S.state = S.res.ranked.length ? 'ok' : S.use === 'all' ? 'fail' : 'none';
+  if (!S.res.ranked.some(r => r.id === S.sel)) S.sel = S.res.ranked[0]?.id;
+  S.cmp = S.cmp.filter(c => c !== S.sel && S.res.ranked.some(r => r.id === c));
+}
+function setUse(u) { S.use = u; S.sel = null; choose(); changedUse(); render(true); ($('#use') ?? $('[data-use]'))?.focus({ preventScroll: true }); }
+const changedUse = () => { try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) localStorage.setItem(KEY, JSON.stringify({ ...d, u: S.use })); } catch { /* private mode */ } };
 
 /* result */
 const get = id => S.res.ranked.find(r => r.id === id), curve = r => x => BY_ID[r.id].f(x, r.p);
 const sym = tex => `<span class="sym">${mathml(tex)}</span>`;
 function headline() {
   const [a, ...rest] = S.res.ranked, twin = rest.find(r => r.place === 1), next = rest.find(r => r.place !== 1), d = next && fixed(next.delta, 1);
-  return `<h1>${twin ? t().tie(name(a.id), name(twin.id)) : t().best(name(a.id))}</h1><p class="lead">${S.gen ? `<b>${t().genlead(name(S.gen))}</b> ` : ''}${next ? (next.delta < 2 ? t().close(name(next.id), d) : t().lead(name(next.id), d)) : ''}</p>`;
+  return `<h1>${twin ? t().tie(name(a.id), name(twin.id)) : t().best(name(a.id))}</h1><p class="lead">${S.gen ? `<b>${t().genlead(name(S.gen))}</b> ` : ''}${next ? (next.delta < 2 ? t().close(name(next.id), d) : t().lead(name(next.id), d)) : ''}${S.use === 'all' ? '' : ' ' + t().among(USES[S.use].length)}${S.out.length ? ` <b>${t().outn(S.out.length)}</b>` : ''}</p>`;
 }
 const grown = new WeakMap(); // growth analysis of each fitted model, worked out when it is first needed
 const grow = r => { if (!grown.has(r)) { const xs = S.points.map(p => p[0]); grown.set(r, growth(BY_ID[r.id], r.p, Math.min(...xs), Math.max(...xs))); } return grown.get(r); };
 const pct = v => fixed(v * 100, 1) + (S.lang === 'es' ? '\u00a0%' : '%');
 function growCtx() {
   const r = get(S.sel), xs = S.points.map(p => p[0]);
-  return { r: grow(r), two: r.id === 'bl' || r.id === 'bq', T: GROW[S.lang], ref: t().ref, name: name(r.id), X: axis('x'), Y: axis('y'), force: S.force, fmt, pct, num: tick, lo: Math.min(...xs), hi: Math.max(...xs), cmp: S.cmp.map((id, i) => ({ r: grow(get(id)), name: name(id), ...CMP[i] })) };
+  return { r: grow(r), two: !!BY_ID[r.id].knot, own: !BY_ID[r.id].sheet, T: GROW[S.lang], ref: t().ref, name: name(r.id), X: axis('x'), Y: axis('y'), force: S.force, fmt, pct, num: tick, lo: Math.min(...xs), hi: Math.max(...xs), cmp: S.cmp.map((id, i) => ({ r: grow(get(id)), name: name(id), ...CMP[i] })) };
 }
+// the 95% bands ticked below the chart, the wider one first
+const bands = r => !r.root ? [] : ['pi', 'ci'].filter(k => S.band[k]).map(k => { const m = BY_ID[r.id], seen = new Map(), at = x => { if (!seen.has(x)) { const v = valueAt(m, r, x), w = k === 'ci' ? v.mean : v.one; seen.set(x, w === null ? [NaN, NaN] : [v.y - w, v.y + w]); } return seen.get(x); }; return { kind: k, name: t()[k + '95'], lo: x => at(x)[0], hi: x => at(x)[1] }; });
 const chartBox = () => { const w = $('.plot')?.clientWidth || 760, W = Math.max(340, Math.min(1000, w)); return { W, H: Math.round(Math.max(300, Math.min(560, W * .64))) }; };
 const chartData = () => {
   const r = get(S.sel);
   return { points: S.points, main: curve(r), name: name(r.id), cmp: S.cmp.map((id, i) => ({ f: curve(get(id)), name: name(id), ...CMP[i] })), xName: axis('x'), yName: axis('y'), num: tick,
-    refs: r.id === 'bl' || r.id === 'bq' ? [{ x: r.p[2], label: `${TEXT.bl.p[2][1 + li()]}: ${fmt(r.p[2]).replace(/<\/?sup>/g, '')}` }] : S.view === 'growth' ? refs(grow(r)) : [] };
+    out: S.out, bands: bands(r),
+    refs: S.view === 'calc' ? calcRefs(r) : BY_ID[r.id].knot ? [{ x: r.p[BY_ID[r.id].knot], label: `${TEXT.bl.p[2][1 + li()]}: ${fmt(r.p[BY_ID[r.id].knot]).replace(/<\/?sup>/g, '')}` }] : S.view === 'growth' ? refs(grow(r)) : [] };
 };
 function drawChart(first) {
   const r = get(S.sel), c = chartData(), out = mainChart({ ...c, ...chartBox(), others: S.res.ranked.filter(q => q.id !== S.sel && !S.cmp.includes(q.id)).map(q => ({ id: q.id, f: curve(q) })), label: t().chart(name(r.id)) });
   $('.plot').innerHTML = out.svg + '<div class="tip"></div>'; $('.plot').classList.toggle('draw', !!first);
-  $('.legend').innerHTML = legend(c, true);
+  $('.legend').innerHTML = legend(c, true); $('.bands').innerHTML = ['ci', 'pi'].map(k => `<label><input type="checkbox" data-band="${k}"${S.band[k] ? ' checked' : ''}${r.root ? '' : ' disabled'}><svg viewBox="0 0 28 12" aria-hidden="true"><rect class="c-band ${k}" x="1" y="1" width="26" height="10"/>${k === 'pi' ? '<path class="c-edge" d="M1 1h26M1 11h26"/>' : ''}</svg>${t()[k + '95']}</label>`).join('') + (r.root ? S.band.ci || S.band.pi ? `<p class="small">${t().bandd}</p>` : '' : `<p class="small">${t().noband}</p>`);
   hover(out.s, out.m, r);
 }
 function legend(c, others) {
   const key = (st, n) => `<li><svg viewBox="0 0 28 10" aria-hidden="true"><path d="M2 5h24" fill="none" stroke-linecap="round" ${st}/></svg>${esc(n)}</li>`;
-  return key('stroke="var(--pen)" stroke-width="5"', c.name) + c.cmp.map(q => key(`stroke="${q.color}" stroke-width="2.5" stroke-dasharray="${q.dash}"`, q.name)).join('') + (others ? key('stroke="var(--faint)" stroke-width="1.5"', t().others) : '');
+  return key('stroke="var(--pen)" stroke-width="5"', c.name) + c.cmp.map(q => key(`stroke="${q.color}" stroke-width="2.5" stroke-dasharray="${q.dash}"`, q.name)).join('') + (others ? key('stroke="var(--faint)" stroke-width="1.5"', t().others) + (S.out.length ? `<li><svg viewBox="0 0 28 12" aria-hidden="true"><circle class="c-out" cx="14" cy="6" r="5"/></svg>${t().isout}</li>` : '') : '');
 }
 function drawDetail() {
-  if (S.view === 'fit') return drawResid();
+  if (S.view === 'fit') return drawResid(); if (S.view === 'calc') return drawCalc();
   const c = growCtx(), l = $('.detail .legend'); if (l) l.innerHTML = legend(chartData()); drawGrowth($('.detail'), c);
 }
 function showDetail() { $('.detail').innerHTML = detail(); drawDetail(); }
@@ -119,20 +141,21 @@ function drawResid() {
 }
 function hover(s, m, r) {
   const svg = $('.plot svg'), tip = $('.tip'), cross = svg.querySelector('.cross'), [, , W, H] = svg.getAttribute('viewBox').split(' ').map(Number);
-  const off = () => { tip.classList.remove('on'); cross.innerHTML = ''; };
-  svg.onpointerleave = off;
+  const all = [...S.points, ...S.out], off = () => { tip.classList.remove('on'); cross.innerHTML = ''; near = null; svg.style.cursor = ''; }; let near = null;
+  svg.onpointerleave = off; svg.onclick = () => { if (near !== null) toggle(near); };
   svg.onpointermove = e => {
     const b = svg.getBoundingClientRect(), k = b.width / W, mx = (e.clientX - b.left) / k, my = (e.clientY - b.top) / k; let best = 0, bd = 1e9;
-    S.points.forEach((p, i) => { const d = Math.abs(s.sx(p[0]) - mx) + .15 * Math.abs(s.sy(p[1]) - my); if (d < bd) { bd = d; best = i; } });
-    const p = S.points[best], x = s.sx(p[0]), y = s.sy(r.pred[best]);
+    all.forEach((p, i) => { const d = Math.abs(s.sx(p[0]) - mx) + .15 * Math.abs(s.sy(p[1]) - my); if (d < bd) { bd = d; best = i; } });
+    const p = all[best], out = best >= S.points.length, yhat = out ? BY_ID[r.id].f(p[0], r.p) : r.pred[best], x = s.sx(p[0]), y = s.sy(yhat);
+    near = e.pointerType === 'mouse' && Math.hypot(x - mx, s.sy(p[1]) - my) < 14 ? p[2] : null; svg.style.cursor = near === null ? '' : 'pointer';
     cross.innerHTML = `<line class="c-cross" x1="${x}" x2="${x}" y1="${m.t}" y2="${H - m.b}"/><circle cx="${x}" cy="${y}" r="5" fill="var(--paper)" stroke="var(--pen)" stroke-width="2.5"/>`;
-    tip.innerHTML = `${esc(axis('x'))}: <b>${fmt(p[0])}</b><br>${t().obs}: <b>${fmt(p[1])}</b><br>${t().pred}: <b>${fmt(r.pred[best])}</b>`; tip.classList.add('on');
+    tip.innerHTML = `${esc(axis('x'))}: <b>${fmt(p[0])}</b><br>${t().obs}: <b>${fmt(p[1])}</b><br>${t().pred}: <b>${fmt(yhat)}</b>${near !== null ? `<br>${out ? t().tapput : t().taptake}` : out ? `<br>${t().isout}` : ''}`; tip.classList.add('on');
     const w = tip.offsetWidth, left = x * k + 14 + w > b.width ? x * k - 14 - w : x * k + 14; tip.style.transform = `translate(${left}px, ${Math.max(0, Math.min(y * k - 34, b.height - 80))}px)`;
   };
 }
 function rankTable() {
   const T = t(), full = S.cmp.length >= CMP.length;
-  return `<div class="rank-head"><h2>${T.models}</h2><p>${T.order}. ${T.cmphelp}</p></div><div class="scroll"><table class="t rank"><thead><tr><th scope="col"><span class="sr">#</span></th><th scope="col" class="l">${T.model}</th><th scope="col" class="opt2">${T.r2a}</th><th scope="col" class="opt">${T.aicc}</th><th scope="col">${T.delta}</th><th scope="col">${T.cmp}</th></tr></thead><tbody>${S.res.ranked.map(r => {
+  return `<div class="rank-head"><h2>${T.models}</h2><label class="field"><span>${T.use}</span><select id="use">${['all', 'growth', 'dose', 'peak', 'gas', 'book'].map(k => `<option value="${k}"${k === S.use ? ' selected' : ''}>${T.uses[k]} (${k === 'all' ? MODELS.length : USES[k].length})</option>`).join('')}</select></label><p>${T.order}. ${T.cmphelp}</p></div><div class="scroll"><table class="t rank"><thead><tr><th scope="col"><span class="sr">#</span></th><th scope="col" class="l">${T.model}</th><th scope="col" class="opt2">${T.r2a}</th><th scope="col" class="opt">${T.aicc}</th><th scope="col">${T.delta}</th><th scope="col">${T.cmp}</th></tr></thead><tbody>${S.res.ranked.map(r => {
     const on = r.id === S.sel, ck = S.cmp.includes(r.id);
     return `<tr data-id="${r.id}" aria-selected="${on}"><td>${r.place}</td><th scope="row" class="l"><button type="button" aria-pressed="${on}">${name(r.id)}${r.flags.length ? `<span class="note">${T.care}</span>` : ''}</button></th><td class="opt2">${fixed(r.r2adj, 4)}</td><td class="opt">${fixed(r.aicc, 1)}</td><td>${r.delta ? fixed(r.delta, 1) : '0'}</td><td><input type="checkbox" aria-label="${esc(T.cmpone(name(r.id)))}"${ck ? ' checked' : ''}${on || (full && !ck) ? ' disabled' : ''}></td></tr>`;
   }).join('')}</tbody></table></div>${S.res.rest.length ? `<details class="all"><summary>${T.out} (${S.res.rest.length})</summary><ul>${S.res.rest.map(r => `<li><b>${name(r.id)}</b>: ${T.reason[r.reason ?? 'n']}</li>`).join('')}</ul></details>` : ''}`;
@@ -141,24 +164,49 @@ function detail() {
   const T = t(), r = get(S.sel), x = TEXT[r.id], l = li(), num = (v, d) => `<td>${fmt(v, d)}</td>`, tiny = 1e-6 * Math.max(...S.points.map(p => Math.abs(p[1]))); // below this a residual is rounding, shown as 0
   return `<h2>${name(r.id)}</h2><p>${x.d[l]}${r.twins.length ? ' ' + T.twin(r.twins.map(name).join(', ')) : ''}</p>${r.flags.map(f => `<p class="warn">${T.flag[f]}</p>`).join('')}
   <div class="eq"><div class="scroll">${mathml(x.tex, true)}</div><button type="button" class="btn ghost" id="latex">${T.latex}</button></div>
-  <div class="seg main" role="group" aria-label="${GROW[S.lang].view}">${['fit', 'growth'].map(v => `<button type="button" data-view="${v}" aria-pressed="${v === S.view}">${GROW[S.lang][v]}</button>`).join('')}</div>
-  ${S.view === 'growth' ? growthPart(growCtx()) : fitPart(r, x, l, num, tiny)}`;
+  <div class="seg main" role="group" aria-label="${GROW[S.lang].view}">${['fit', 'calc', 'growth'].map(v => `<button type="button" data-view="${v}" aria-pressed="${v === S.view}">${v === 'calc' ? T.calc.tab : GROW[S.lang][v]}</button>`).join('')}</div>
+  ${S.view === 'growth' ? growthPart(growCtx()) : S.view === 'calc' ? calcPart() : fitPart(r, x, l, num, tiny)}`;
+}
+/* "Calculate": values read from the selected curve, with their intervals (engine/calc.js) */
+const span = (v, w) => w === null ? '' : `${fmt(v - w)} ; ${fmt(v + w)}`, share = v => fixed(v, Number.isInteger(v) ? 0 : 1) + (S.lang === 'es' ? '\u00a0%' : '%'), list = s => s.split(/[;\s]+/).map(v => v.replace(/,$/, '')).filter(Boolean).map(number).filter(Number.isFinite).slice(0, 50);
+function calcData() { // everything the view shows, as numbers; also used by the Excel file
+  const r = get(S.sel), m = BY_ID[r.id], c = context(S.points), q = number(S.calc.part), ok = q > 0 && q < 100;
+  return { y: list(S.calc.x).filter(x => m.minX === undefined || x >= m.minX).map(x => ({ ...valueAt(m, r, x), out: x > c.hi || x < c.lo })), x: list(S.calc.y).map(y => ({ y, at: whereIs(m, r, c, y) })), top: extreme(m, r, c, 1), low: extreme(m, r, c, -1), q, reach: ok ? reach(m, r, c, q / 100, S.calc.base) : null };
+}
+let calcMemo = [null, '', null]; const calcNow = () => { const r = get(S.sel), k = JSON.stringify(S.calc) + S.lang; if (calcMemo[0] !== r || calcMemo[1] !== k) calcMemo = [r, k, calcData()]; return calcMemo[2]; };
+const calcRefs = () => { const d = calcNow(), T = t().calc; return [...(d.reach?.at ?? []).map(q => ({ x: q.x, label: share(d.q) })), ...(d.top.edge ? [] : [{ x: d.top.x, label: T.mark }]), ...(d.low.edge ? [] : [{ x: d.low.x, label: T.marklow }])]; };
+const grid = (head, rows) => `<div class="scroll"><table class="t gt calc" role="table"><thead role="rowgroup"><tr role="row" style="--n:${head.length - 1}">${head.map((h, i) => `<th role="columnheader" scope="col"${i ? '' : ' class="l"'}>${h}</th>`).join('')}</tr></thead><tbody role="rowgroup">${rows.map(r => `<tr role="row" style="--n:${head.length - 1}">${r.map((v, i) => i ? `<td role="cell">${v}</td>` : `<th role="rowheader" scope="row" class="l">${v}</th>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+function calcPart() {
+  const C = t().calc, X = esc(axis('x')), Y = esc(axis('y')), field = (k, label, more = '') => `<label class="field"><span>${label}</span><input id="calc-${k}" data-calc="${k}" value="${esc(S.calc[k])}" autocomplete="off"${more}></label>`;
+  return `<div class="part"><h3>${C.ext}</h3><div id="calc-ext"></div></div>
+  <div class="part"><h3 id="calc-rh"></h3><div class="calc-in">${field('part', `${C.part} (%)`, ' inputmode="decimal" class="short"')}<label class="field"><span>${C.base}</span><select id="calc-base" data-calc="base">${['max', 'gain'].map(b => `<option value="${b}"${b === S.calc.base ? ' selected' : ''}>${C.bases[b]}</option>`).join('')}</select></label></div><div id="calc-reach" aria-live="polite"></div></div>
+  <div class="part"><h3>${C.yx(X, Y)}</h3><div class="calc-in">${field('x', C.xs(X), ' aria-describedby="calc-many"')}</div><p class="small" id="calc-many">${C.many}</p><div id="calc-yx" aria-live="polite"></div></div>
+  <div class="part"><h3>${C.xy(X, Y)}</h3><div class="calc-in">${field('y', C.ys(Y), ' aria-describedby="calc-many"')}</div><div id="calc-xy" aria-live="polite"></div></div>
+  <p class="small calc-note">${C.note}</p>`;
+}
+function drawCalc() {
+  const d = calcNow(), C = t().calc, X = esc(axis('x')), Y = esc(axis('y')), star = q => q.edge ? ' *' : q.out ? ' †' : '', foot = (on, s) => on ? `<p class="small">${s}</p>` : '', put = (id, h) => { $('#calc-' + id).innerHTML = h; };
+  put('ext', grid(['', X, Y, C.ci(X)], [[C.top, d.top], [C.low, d.low]].map(([n, q]) => [n + star(q), fmt(q.x), fmt(q.y), span(q.x, q.se)])) + foot(d.top.edge || d.low.edge, C.edge));
+  $('#calc-rh').innerHTML = C.reach(d.reach ? share(d.q) : '…', X);
+  put('reach', !d.reach ? `<p class="bad">${C.badpart}</p>` : `<p class="small">${C.level[S.calc.base](share(d.q), fmt(d.reach.y), fmt(d.reach.end), d.reach.plateau)}</p>` + (d.reach.at.length ? grid([X, Y, C.ci(X)], d.reach.at.map(q => [`<b>${fmt(q.x)}</b>${star(q)}`, fmt(q.y), span(q.x, q.se)])) + foot(d.reach.at.some(q => q.out), C.beyond) : `<p>${C.noreach}</p>`));
+  put('yx', d.y.length ? grid([X, `${Y} (${C.est.toLowerCase()})`, C.mean, C.one], d.y.map(q => [fmt(q.x) + star(q), `<b>${fmt(q.y)}</b>`, span(q.y, q.mean), span(q.y, q.one)])) + foot(d.y.some(q => q.out), C.beyond) : '');
+  put('xy', d.x.length ? grid([Y, X, C.ci(X)], d.x.flatMap(q => q.at.length ? q.at.map(z => [fmt(q.y), `<b>${fmt(z.x)}</b>${star(z)}`, span(z.x, z.se)]) : [[fmt(q.y), C.nox, '']])) + foot(d.x.some(q => q.at.some(z => z.out)), C.beyond) : '');
 }
 function fitPart(r, x, l, num, tiny) {
   const T = t(), q = r.chi === null ? null : r.pred.every(v => v > 0) ? (r.qm <= r.chi ? 'yes' : 'no') : 'na';
   return `<div class="part"><h3>${T.params}</h3><div class="scroll"><table class="t pars" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col" class="l">${T.par}</th><th role="columnheader" scope="col">${T.est}</th><th role="columnheader" scope="col">${T.se}</th><th role="columnheader" scope="col">${T.ci}</th><th role="columnheader" scope="col">${T.pv}</th></tr></thead><tbody role="rowgroup">${x.p.map((p, i) => `<tr role="row"><th role="rowheader" scope="row" class="l par"><span>${sym(p[0])}<span>${p[1 + l]}</span></span></th><td role="cell"><b>${fmt(r.p[i], 5)}</b></td>${r.se ? `<td role="cell">${fmt(r.se[i], 3)}</td><td role="cell">${fmt(r.lo[i])} ; ${fmt(r.hi[i])}</td><td role="cell">${pval(r.pv[i])}</td>` : '<td role="cell"></td><td role="cell"></td><td role="cell"></td>'}</tr>`).join('')}</tbody></table></div></div>
   <div class="part"><h3>${T.stats}</h3><dl class="stats">${[['r2adj', r2(r.r2adj)], ['r2', r2(r.r2)], ['rmse', fmt(r.rmse)], ['sse', fmt(r.sse)], ['aicc', fixed(r.aicc, 2)], ['bic', fixed(r.bic, 2)], ['n', r.n], ['np', r.np], ['qm', fmt(r.qm)], ['chi', fmt(r.chi)]].map(([k, v]) => `<div><dt>${T.st[k]}</dt><dd>${v}</dd></div>`).join('')}</dl>${q ? `<p class="small">${T.qm[q]}</p>` : ''}</div>
   <figure class="part"><h3>${T.resid}</h3><div class="rplot"></div><figcaption class="small">${T.residd}</figcaption></figure>
-  <div class="part"><h3>${T.table}</h3><div class="obs" tabindex="0" role="region" aria-label="${T.table}"><table class="t"><thead><tr><th scope="col">${esc(axis('x'))}</th><th scope="col">${T.obs}</th><th scope="col">${T.pred}</th><th scope="col">${T.res}</th></tr></thead><tbody>${S.points.map((p, i) => `<tr>${num(p[0])}${num(p[1])}${num(r.pred[i])}${num(Math.abs(p[1] - r.pred[i]) < tiny ? 0 : p[1] - r.pred[i], 3)}</tr>`).join('')}</tbody></table></div></div>
+  <div class="part"><h3>${T.table}</h3><div class="obs" tabindex="0" role="region" aria-label="${T.table}"><table class="t"><thead><tr><th scope="col">${esc(axis('x'))}</th><th scope="col">${T.obs}</th><th scope="col">${T.pred}</th><th scope="col">${T.res}</th><th scope="col"><span class="sr">${T.state}</span></th></tr></thead><tbody>${[...S.points.map((p, i) => [p, r.pred[i], false]), ...S.out.map(p => [p, BY_ID[r.id].f(p[0], r.p), true])].map(([p, v, off]) => `<tr${off ? ' class="off"' : ''}>${num(p[0])}${num(p[1])}${num(v)}${num(Math.abs(p[1] - v) < tiny ? 0 : p[1] - v, 3)}<td><button type="button" class="link" data-off="${p[2]}" aria-label="${esc((off ? T.putone : T.takeone)(tick(p[0])))}">${off ? T.put : T.take}</button></td></tr>`).join('')}</tbody></table></div></div>
   ${x.r.length ? `<div class="refs"><h3>${T.ref}</h3>${x.r.map(q => `<p>${esc(q)}</p>`).join('')}</div>` : ''}`;
 }
 function render(first) {
   const el = $('#result'), T = t(); el.classList.remove('busy'); $('#gen').disabled = !(source ?? S).res; $('#dl').disabled = S.state !== 'ok' && !(S.state === 'busy' && S.res);
   const say = (h, p) => { el.innerHTML = `<div class="blank"><h1>${h}</h1><p>${p}</p></div>`; };
-  if (S.res && S.state !== 'fail') {
-    el.innerHTML = `${headline()}<div class="top"><figure><div class="plot"></div><ul class="legend"></ul></figure><div class="ranking">${rankTable()}</div><section class="detail">${detail()}</section></div>`; drawChart(first); drawDetail();
+  if (S.res && S.state !== 'fail' && S.state !== 'none') {
+    el.innerHTML = `${headline()}<div class="top"><figure><div class="plot"></div><ul class="legend"></ul><div class="bands"></div></figure><div class="ranking">${rankTable()}</div><section class="detail">${detail()}</section></div>`; drawChart(first); drawDetail();
   } else if (S.state === 'busy') el.innerHTML = `<div aria-busy="true"><h1>${T.working}</h1><div class="meter"><i style="transform:scaleX(0)"></i></div><div class="top skel"><i style="height:420px"></i><i style="height:420px"></i></div></div>`;
-  else if (S.state === 'few') say(T.few, T.fewd(S.points.length)); else if (S.state === 'flat') say(T.flat, T.flatd); else if (S.state === 'fail') say(T.fail, T.faild); else say(T.empty, T.emptyd);
+  else if (S.state === 'none') say(T.usen, `${T.usend}</p><p><button type="button" class="btn" data-use="all">${T.showall}</button>`); else if (S.state === 'few') say(T.few, T.fewd(S.points.length)); else if (S.state === 'flat') say(T.flat, T.flatd); else if (S.state === 'fail') say(T.fail, T.faild); else say(T.empty, T.emptyd);
 }
 function pick(id) { // keeps the page where it is and the focus on the chosen row
   if (id === S.sel) return; S.sel = id; S.cmp = S.cmp.filter(c => c !== id);
@@ -166,7 +214,7 @@ function pick(id) { // keeps the page where it is and the focus on the chosen ro
 }
 
 /* output */
-const toast = m => { const e = $('#toast'); e.textContent = m; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2600); };
+const toast = (m, ms = 2600) => { const e = $('#toast'); e.textContent = m; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); };
 const copy = s => navigator.clipboard.writeText(s).then(() => toast(t().copied), () => toast(t().nocopy));
 function save(blob, file) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 const growing = () => S.view === 'growth' && !!grow(get(S.sel)), file = () => `ppm-${S.sel}${growing() ? '-' + { pt: 'crescimento', en: 'growth', es: 'crecimiento' }[S.lang] : ''}`;
@@ -180,31 +228,75 @@ function csv() { // semicolon and decimal comma in Portuguese and Spanish, as Ex
   const T = t(), en = S.lang === 'en', q = v => v === null || v === undefined ? '' : typeof v === 'number' ? (en ? String(v) : String(v).replace('.', ',')) : `"${(/^[=+\-@]/.test(v) ? "'" : '') + v.replace(/"/g, '""')}"`, r = get(S.sel), l = li(), plain = s => s.replace(/[_{}]/g, '');
   const rows = growing() ? growthRows(growCtx()) : [['#', T.model, T.st.np, T.st.r2, T.st.r2adj, T.st.sse, T.st.rmse, T.st.aicc, T.delta, T.st.bic, T.st.qm, T.st.chi], ...S.res.ranked.map(m => [m.place, name(m.id), m.np, m.r2, m.r2adj, m.sse, m.rmse, m.aicc, m.delta, m.bic, m.qm, m.chi]), [],
     [T.model, T.par, '', T.est, T.se, `${T.ci} (1)`, `${T.ci} (2)`, T.pv], ...S.res.ranked.flatMap(m => TEXT[m.id].p.map((p, i) => [name(m.id), plain(p[0]), p[1 + l], m.p[i], m.se?.[i], m.lo?.[i], m.hi?.[i], m.pv?.[i]])), [],
-    [name(r.id)], [axis('x'), axis('y'), T.pred, T.res], ...S.points.map((p, i) => [p[0], p[1], r.pred[i], p[1] - r.pred[i]])];
+    [name(r.id)], [axis('x'), axis('y'), T.pred, T.res], ...S.points.map((p, i) => [p[0], p[1], r.pred[i], p[1] - r.pred[i]]), ...S.out.map(p => [p[0], p[1], null, null, T.isout])];
   return '\ufeff' + rows.map(a => a.map(q).join(en ? ',' : ';')).join('\r\n');
+}
+// Excel file: numbers as numbers, whatever the language of Excel
+async function xlsx() {
+  const T = t(), C = T.calc, N = T.names, r = get(S.sel), m = BY_ID[r.id], l = li(), X = axis('x'), Y = axis('y'), plain = s => s.replace(/[_{}]/g, ''), lim = (v, w) => w === null || w === undefined ? [null, null] : [v - w, v + w], ci = k => [`${k} (1)`, `${k} (2)`], c = context(S.points), d = calcNow(), g = grow(r);
+  const calc = [[name(r.id)], [], [C.ext, X, Y, ...ci(C.ci(X))], ...[[C.top, d.top], [C.low, d.low]].map(([n, q]) => [n, q.x, q.y, ...lim(q.x, q.se), q.edge ? C.edge : null]), []], heads = [0, 2], block = (h, rows) => { heads.push(calc.length); calc.push(h, ...rows, []); };
+  if (d.reach) { block([C.reach(share(d.q), X), X, Y, ...ci(C.ci(X))], d.reach.at.map(q => [C.bases[S.calc.base], q.x, q.y, ...lim(q.x, q.se), q.out ? C.beyond : null])); }
+  if (d.y.length) block([C.yx(X, Y), X, Y, ...ci(C.mean), ...ci(C.one)], d.y.map(q => ['', q.x, q.y, ...lim(q.y, q.mean), ...lim(q.y, q.one), q.out ? C.beyond : null]));
+  if (d.x.length) block([C.xy(X, Y), Y, X, ...ci(C.ci(X))], d.x.flatMap(q => q.at.length ? q.at.map(z => ['', q.y, z.x, ...lim(z.x, z.se), z.out ? C.beyond : null]) : [['', q.y, null, null, null, C.nox]]));
+  calc.push([C.note]);
+  const sheets = [
+    { name: N.data, rows: [[X, Y, `${T.pred} (${name(r.id)})`, T.res, T.state], ...S.points.map((p, i) => [p[0], p[1], r.pred[i], p[1] - r.pred[i], T.isin]), ...S.out.map(p => [p[0], p[1], null, null, T.isout])] },
+    { name: N.models, rows: [['#', T.model, T.st.np, T.st.r2, T.st.r2adj, T.st.sse, T.st.rmse, T.st.aicc, T.delta, T.st.bic, T.st.qm, T.st.chi], ...S.res.ranked.map(q => [q.place, name(q.id), q.np, q.r2, q.r2adj, q.sse, q.rmse, q.aicc, q.delta, q.bic, q.qm, q.chi])] },
+    { name: N.pars, rows: [[T.model, T.par, '', T.est, T.se, ...ci(T.ci), T.pv], ...S.res.ranked.flatMap(q => TEXT[q.id].p.map((p, i) => [name(q.id), plain(p[0]), p[1 + l], q.p[i], q.se?.[i], q.lo?.[i], q.hi?.[i], q.pv?.[i]]))] },
+    { name: N.curve, rows: [[X, `${Y} (${name(r.id)})`, ...ci(T.ci95), ...ci(T.pi95)], ...Array.from({ length: 201 }, (_, i) => { const v = valueAt(m, r, c.lo + c.L * i / 200); return [v.x, v.y, ...lim(v.y, v.mean), ...lim(v.y, v.one)]; })] },
+    { name: N.calc, rows: calc, heads }, ...(g ? [{ name: N.growth, rows: growthRows(growCtx()), heads: [] }] : []),
+  ];
+  save((await import('./planilha.js')).write(sheets), `ppm-${S.sel}.xlsx`);
 }
 const b64 = { enc: s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), dec: s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))) };
 const ACTIONS = {
-  png, svg: () => save(new Blob([figure()], { type: 'image/svg+xml' }), `${file()}.svg`), csv: () => save(new Blob([csv()], { type: 'text/csv;charset=utf-8' }), growing() ? `${file()}.csv` : 'ppm.csv'), print: () => window.print(),
-  link: () => copy(`${location.origin}${location.pathname}?lang=${S.lang}#d=${b64.enc(JSON.stringify({ x: S.x, y: S.y, g: S.gen ?? undefined, p: S.points.flat() }))}`),
+  png, svg: () => save(new Blob([figure()], { type: 'image/svg+xml' }), `${file()}.svg`), xlsx, csv: () => save(new Blob([csv()], { type: 'text/csv;charset=utf-8' }), growing() ? `${file()}.csv` : 'ppm.csv'), print: () => window.print(),
+  link: () => copy(`${location.origin}${location.pathname}?lang=${S.lang}#d=${b64.enc(JSON.stringify({ x: S.x, y: S.y, g: S.gen ?? undefined, u: S.use === 'all' ? undefined : S.use, p: [...S.points, ...S.out].sort((a, b) => a[2] - b[2]).flatMap(p => [p[0], p[1]]), o: S.out.length ? [...S.points, ...S.out].sort((a, b) => a[2] - b[2]).flatMap((p, i) => S.out.includes(p) ? [i] : []) : undefined }))}`),
 };
 
 /* language and events */
 function setLang(l, redraw = true) {
   const was = en(); S.lang = l; for (const rows of [S.rows, source?.back[0], undo?.[0]]) rows?.forEach(r => r.forEach((c, j) => { r[j] = rewrite(c, was, en()); })); // the numbers already in the table change their decimal mark too
   try { localStorage.setItem('ppm-lang', l); } catch { /* not kept in private mode */ }
-  const T = t(); document.documentElement.lang = locale(); document.title = T.title; document.querySelectorAll('[data-t]').forEach(e => { e.textContent = T[e.dataset.t]; });
+  const T = t(); document.documentElement.lang = locale(); document.title = T.title; document.querySelectorAll('[data-t]').forEach(e => { e.textContent = e.dataset.t.split('.').reduce((o, k) => o[k], T); });
   $('#langs').setAttribute('aria-label', T.lang); document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === l)); $('#dl').textContent = T.dl; $('#a11y').href = `acessibilidade.html#${l}`;
   for (const k of ['x', 'y']) { const i = $(`#${k}name`); i.placeholder = k; i.setAttribute('aria-label', T[k + 'name']); }
-  $('#examples').innerHTML = `<option value="">${T.choose}</option>` + EXAMPLES.map(([id, d], i) => `<option value="${i}">${name(id)}, ${T.sheet(d.length)}</option>`).join('');
+  $('#examples').innerHTML = `<option value="">${T.choose}</option>` + [false, true].map(own => `<optgroup label="${T[own ? 'newex' : 'oldex']}">${EXAMPLES.map(([id, d, n], i) => !!n === own ? `<option value="${i}">${name(id)}, ${T.sheet(d.length)}</option>` : '').join('')}</optgroup>`).join('');
   menu();
   if (redraw) { drawRows(); count(); render(); }
 }
-function menu() { const T = t(), G = S.view === 'growth' ? { pngd: GROW[S.lang].pngd, csvd: GROW[S.lang].csvd } : {}; $('#menu').innerHTML = ['png', 'svg', 'csv', 'print', 'link'].map(k => `<button type="button" data-do="${k}"><b>${T[k]}</b><span>${G[k + 'd'] ?? T[k + 'd']}</span></button>`).join(''); }
-const openExample = i => load(EXAMPLES[i][1].map(p => p.map(cellText)));
+function menu() { const T = t(), G = S.view === 'growth' ? { pngd: GROW[S.lang].pngd, csvd: GROW[S.lang].csvd } : {}; $('#menu').innerHTML = ['png', 'svg', 'xlsx', 'csv', 'print', 'link'].map(k => `<button type="button" data-do="${k}"><b>${T[k]}</b><span>${G[k + 'd'] ?? T[k + 'd']}</span></button>`).join(''); }
+const openExample = i => { const [id, d, n] = EXAMPLES[i]; if (S.use !== 'all' && !USES[S.use].includes(id)) S.use = 'all'; load(d.map(p => p.map(cellText)), n?.[0][li()], n?.[1][li()]); };
 $('#langs').onclick = e => { const l = e.target.dataset.lang; if (l) setLang(l); };
 $('#examples').onchange = e => { if (e.target.value) openExample(+e.target.value); };
 $('#clear').onclick = () => { const old = [S.rows, S.x, S.y, S.gen]; $('#examples').value = ''; load([]); $('#rows input').focus(); undo = old; };
+/* a file from the computer: straight to the table when it has only two columns of numbers, otherwise the person chooses */
+let sheets = [], fileName = '';
+const typed = v => typeof v === 'number' ? cellText(v) : v;
+const pickColumns = (rows, a, b) => { const from = rows.findIndex(r => typeof r[a.i] === 'number' && typeof r[b.i] === 'number'), d = rows.slice(from).map(r => [typed(r[a.i] ?? ''), typed(r[b.i] ?? '')]).filter(r => r.some(c => c.trim())); $('#examples').value = ''; undo = null; load(from < 0 ? [] : d, a.name.slice(0, 40), b.name.slice(0, 40)); toast(t().file.got(d.length, fileName)); };
+async function showSheet(i, first) {
+  const T = t().file, { columns } = await import('./planilha.js'), rows = await sheets[i].rows(), cols = columns(rows), from = cols.length > 2 && rows.filter(r => typeof r[cols[0].i] === 'number').every((r, k) => r[cols[0].i] === k + 1) ? 1 : 0; // a first column that only numbers the rows is not x
+  if (first && sheets.length === 1 && cols.length === 2) { pickColumns(rows, ...cols); return true; }
+  const opts = n => cols.map((c, k) => `<option value="${k}"${k === from + n ? ' selected' : ''}>${esc(c.name || T.col(c.letter))} (${c.name ? c.letter + ', ' : ''}${T.n(c.n)})</option>`).join('');
+  $('#file-sheet').innerHTML = sheets.map((s, k) => `<option value="${k}"${k === i ? ' selected' : ''}>${esc(s.name)}</option>`).join(''); $('#file-sheet').parentElement.hidden = sheets.length < 2;
+  $('#file-x').innerHTML = opts(0); $('#file-y').innerHTML = opts(1); const ok = cols.length > 1; $('#file-cols').hidden = !ok; $('#file-go').disabled = !ok; $('#file-bad').textContent = ok ? '' : T.none;
+  showSheet.now = { rows, cols }; if (!$('#file-box').open) $('#file-box').showModal();
+}
+async function openFile(f) {
+  if (!f) return; fileName = f.name;
+  try {
+    const P = await import('./planilha.js'); sheets = await P.open(f, parse); let at = 0;
+    for (let i = 0; i < Math.min(sheets.length, 30); i++) if (P.columns(await sheets[i].rows()).length > 1) { at = i; break; } // the first sheet with data
+    if (!sheets.length) throw Error('empty'); await showSheet(at, true);
+  } catch (e) { toast(t().file[e.message === 'xls' ? 'xls' : 'bad'], 6000); }
+}
+$('#open').onclick = () => $('#file').click();
+$('#file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+$('#file-sheet').onchange = e => showSheet(+e.target.value);
+$('#file-no').onclick = () => $('#file-box').close();
+$('#file-box form').onsubmit = () => { const { rows, cols } = showSheet.now; pickColumns(rows, cols[$('#file-x').value], cols[$('#file-y').value]); };
+const pane = $('.data'); pane.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); pane.classList.add('drop'); } }); pane.addEventListener('dragleave', e => { if (!pane.contains(e.relatedTarget)) pane.classList.remove('drop'); });
+pane.addEventListener('drop', e => { pane.classList.remove('drop'); if (e.dataTransfer.files[0]) { e.preventDefault(); openFile(e.dataTransfer.files[0]); } });
 /* test data: drawn from a fitted model; the fit and the data they came from are kept, to draw again or go back */
 $('#gen').onclick = () => {
   const { res, sel, points } = source ?? S, xs = points.map(p => p[0]);
@@ -222,7 +314,9 @@ $('#ungen').onclick = () => { load(...source.back); $('#gen').focus(); };
 let undo = null; // Ctrl+Z right after clearing brings the data back
 document.addEventListener('keydown', e => { if (undo && (e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); const u = undo; undo = null; load(...u); } });
 $('#menu').onclick = e => { const b = e.target.closest('[data-do]'); if (b) { $('#menu').hidePopover(); ACTIONS[b.dataset.do](); } };
-for (const k of ['x', 'y']) $(`#${k}name`).oninput = e => { S[k] = e.target.value; if (S.state === 'ok') { drawChart(); showDetail(); } };
+for (const k of ['x', 'y']) $(`#${k}name`).oninput = e => { S[k] = e.target.value; names(); if (S.state === 'ok') { drawChart(); showDetail(); } };
+$('#rows').addEventListener('click', e => { const i = e.target.dataset.off; if (i !== undefined) toggle(+i); });
+$('#count').onclick = e => { if (e.target.id !== 'keepall') return; S.rows.forEach(r => { r.off = false; }); drawRows(); changed(0); };
 $('#rows').addEventListener('input', e => {
   const { r, c } = e.target.dataset, v = e.target.value; undo = null; S.rows[r][c] = v; S.over = false;
   v.trim() && Number.isNaN(number(v)) ? e.target.setAttribute('aria-invalid', 'true') : e.target.removeAttribute('aria-invalid');
@@ -238,14 +332,23 @@ document.querySelector('.grid').addEventListener('paste', e => {
   e.preventDefault(); undo = null;
   let r = +(e.target.dataset.r ?? 0), c = +(e.target.dataset.c ?? 0); const wide = g.some(q => q.length > 1), first = g[0];
   if (wide) c = 0;
-  if (first.every(v => v && Number.isNaN(number(v))) && g.length > 1) { g.shift(); if (wide) { [S.x, S.y] = first; $('#xname').value = S.x; $('#yname').value = S.y ?? ''; S.y ??= ''; } else { S[c ? 'y' : 'x'] = first[0]; $(c ? '#yname' : '#xname').value = first[0]; } }
+  if (first.every(v => v && Number.isNaN(number(v))) && g.length > 1) { g.shift(); if (wide) { [S.x, S.y] = first; $('#xname').value = S.x; $('#yname').value = S.y ?? ''; S.y ??= ''; } else { S[c ? 'y' : 'x'] = first[0]; $(c ? '#yname' : '#xname').value = first[0]; } names(); }
   if (wide && r === 0) { S.rows = []; S.gen = source = null; $('#ungen').hidden = true; } // a full paste at the top replaces what was there
   S.over = r + g.length > MAX;
-  g.slice(0, MAX - r).forEach((q, i) => { const k = r + i; while (S.rows.length <= k) S.rows.push(['', '']); if (wide) S.rows[k] = [q[0] ?? '', q[1] ?? '']; else S.rows[k][c] = q[0]; });
+  g.slice(0, MAX - r).forEach((q, i) => { const k = r + i; while (S.rows.length <= k) S.rows.push(['', '']); if (wide) S.rows[k] = Object.assign([q[0] ?? '', q[1] ?? ''], { off: S.rows[k].off }); else S.rows[k][c] = q[0]; });
   $('#examples').value = ''; drawRows(); changed(0);
 });
+$('#result').addEventListener('change', e => {
+  const { band, calc } = e.target.dataset;
+  if (e.target.id === 'use') setUse(e.target.value);
+  else if (band) { S.band[band] = e.target.checked; drawChart(); $(`[data-band=${band}]`).focus({ preventScroll: true }); }
+  else if (calc === 'base') { S.calc.base = e.target.value; drawCalc(); drawChart(); }
+});
+$('#result').addEventListener('input', e => { const k = e.target.dataset.calc; if (k && k !== 'base') { S.calc[k] = e.target.value; drawCalc(); if (k === 'part') drawChart(); } });
 $('#result').addEventListener('click', e => {
-  if (e.target.id === 'latex') return copy(TEXT[S.sel].tex.replace(/\\cases\{(.*?)\}\{(x<R)\}\{M\}\{x≥R\}/, '\\begin{cases}$1 & x<R\\\\ M & x\\ge R\\end{cases}').replace(/β/g, '\\beta').replace(/λ/g, '\\lambda '));
+  if (e.target.dataset.use) return setUse(e.target.dataset.use);
+  if (e.target.dataset.off !== undefined) return toggle(+e.target.dataset.off);
+  if (e.target.id === 'latex') return copy(TEXT[S.sel].tex.replace(/\\cases\{(.*?)\}\{(x<R)\}\{(.*?)\}\{x≥R\}/, '\\begin{cases}$1 & x<R\\\\ $3 & x\\ge R\\end{cases}').replace(/β/g, '\\beta').replace(/λ/g, '\\lambda '));
   const { view, force } = e.target.dataset;
   if (view) { if (view !== S.view) { S.view = view; menu(); drawChart(); showDetail(); $(`[data-view=${view}]`).focus({ preventScroll: true }); } return; }
   if (force) { S.force = force; $('.force').innerHTML = forcePart(growCtx()); drawDetail(); return $(`[data-force=${force}]`).focus({ preventScroll: true }); }
@@ -267,7 +370,7 @@ const ask = new URLSearchParams(location.search).get('lang') ?? saved('ppm-lang'
 setLang(LANGS.includes(ask) ? ask : 'en', false);
 let start = null;
 try {
-  if (location.hash.startsWith('#d=')) { const d = JSON.parse(b64.dec(location.hash.slice(3))), p = d.p.map(Number); if (p.every(Number.isFinite)) start = [Array.from({ length: p.length / 2 }, (_, i) => [cellText(p[2 * i]), cellText(p[2 * i + 1])]), String(d.x ?? ''), String(d.y ?? ''), d.g]; history.replaceState(null, '', location.pathname + location.search); }
-  else { const d = JSON.parse(saved(KEY)); if (d?.rows?.length) start = [d.rows.map(r => r.map(c => rewrite(String(c ?? ''), d.l === 'en', en()))), d.x, d.y, d.g]; }
+  if (location.hash.startsWith('#d=')) { const d = JSON.parse(b64.dec(location.hash.slice(3))), p = d.p.map(Number); if (p.every(Number.isFinite)) start = [Array.from({ length: p.length / 2 }, (_, i) => [cellText(p[2 * i]), cellText(p[2 * i + 1])]), String(d.x ?? ''), String(d.y ?? ''), d.g]; d.o?.forEach(i => { if (start?.[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; history.replaceState(null, '', location.pathname + location.search); }
+  else { const d = JSON.parse(saved(KEY)); if (d?.rows?.length) start = [d.rows.map(r => r.map(c => rewrite(String(c ?? ''), d.l === 'en', en()))), d.x, d.y, d.g]; if (start) { d.o?.forEach(i => { if (start[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; } }
 } catch { /* broken link or storage: open the example */ }
 if (start) load(...start); else { $('#examples').value = '0'; openExample(0); }

@@ -37,15 +37,21 @@ const axes = (s, W, H, m, o) => {
     + `<line class="c-axis" x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}"/>`;
 };
 const marks = (list, s, W, H, m) => list.filter(q => q.x >= s.x0 && q.x <= s.x1).map(q => { const x = r1(s.sx(q.x)), end = x + 10 + 7.2 * q.label.length > W - m.r; return `<line class="c-ref" x1="${x}" x2="${x}" y1="${m.t}" y2="${H - m.b}"/><text class="c-text" x="${x + (end ? -6 : 6)}" text-anchor="${end ? 'end' : 'start'}" y="${H - m.b - 8}">${esc(q.label)}</text>`; }).join('');
+// Bands around the curve: [{ lo, hi, kind }], functions of x. The part far outside the plot is cut at a fixed distance, so the area stays closed.
+function ribbon(b, s) {
+  const far = 3 * (s.y1 - s.y0), y = v => r1(s.sy(Math.max(s.y0 - far, Math.min(s.y1 + far, v)))), P = s.X.map(x => [r1(s.sx(x)), b.lo(x), b.hi(x)]).filter(p => Number.isFinite(p[1]) && Number.isFinite(p[2])); if (P.length < 2) return ['', ''];
+  const up = P.map(p => `${p[0]} ${y(p[2])}`), down = P.map(p => `${p[0]} ${y(p[1])}`); return [`M${up.join('L')}L${down.slice().reverse().join('L')}Z`, `M${up.join('L')}M${down.join('L')}`];
+}
+const holes = (points, s, r) => points.map(p => `<circle class="c-out" cx="${r1(s.sx(p[0]))}" cy="${r1(s.sy(p[1]))}" r="${r}"/>`).join('');
 const dots = (points, s, r = 5) => points.map(p => `<circle class="c-dot" cx="${r1(s.sx(p[0]))}" cy="${r1(s.sy(p[1]))}" r="${r}"/>`).join('');
 
-export function mainChart(o) { // o: points, main, others [{id, f}], cmp [{f, color, dash}], refs [{x, label}], xName, yName, num, W, H, label
-  const { W, H } = o, m = { l: 66, r: 16, t: 30, b: 52 }, s = scales(o.points, [o.main, ...o.cmp.map(c => c.f)], W, H, m);
+export function mainChart(o) { // o: points, out (left out of the fit), bands, main, others [{id, f}], cmp [{f, color, dash}], refs [{x, label}], xName, yName, num, W, H, label
+  const { W, H } = o, m = { l: 66, r: 16, t: 30, b: 52 }, s = scales([...o.points, ...o.out], [o.main, ...o.cmp.map(c => c.f), ...o.bands.flatMap(b => [b.lo, b.hi])], W, H, m);
   const ref = marks(o.refs, s, W, H, m);
   return { s, m, svg: `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.label)}"><defs><clipPath id="area"><rect x="${m.l}" y="${m.t - 8}" width="${W - m.l - m.r}" height="${H - m.t - m.b + 8}"/></clipPath></defs>${axes(s, W, H, m, o)}
     <text class="c-name" x="${m.l}" y="14">${esc(o.yName)}</text><text class="c-name" text-anchor="end" x="${W - m.r}" y="${H - 6}">${esc(o.xName)}</text>
-    <g clip-path="url(#area)">${o.others.map(c => `<path class="c-faint" data-id="${c.id}" d="${path(c.f, s)}"/>`).join('')}${ref}${o.cmp.map(c => `<path d="${path(c.f, s)}" fill="none" stroke="${c.color}" stroke-width="2.5" stroke-dasharray="${c.dash}" stroke-linecap="round"/>`).join('')}${pen(o.main, s)}</g>
-    ${dots(o.points, s, o.points.length > 150 ? 3 : 5)}<g class="cross"></g><rect class="c-hit" x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}"/></svg>` };
+    <g clip-path="url(#area)">${o.bands.map(b => { const [a, l] = ribbon(b, s); return `<path class="c-band ${b.kind}" d="${a}"/>${b.kind === 'pi' ? `<path class="c-edge" d="${l}"/>` : ''}`; }).join('')}${o.others.map(c => `<path class="c-faint" data-id="${c.id}" d="${path(c.f, s)}"/>`).join('')}${ref}${o.cmp.map(c => `<path d="${path(c.f, s)}" fill="none" stroke="${c.color}" stroke-width="2.5" stroke-dasharray="${c.dash}" stroke-linecap="round"/>`).join('')}${pen(o.main, s)}</g>
+    ${dots(o.points, s, o.points.length > 150 ? 3 : 5)}${holes(o.out, s, 5)}<g class="cross"></g><rect class="c-hit" x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}"/></svg>` };
 }
 export function residChart(o) {
   const { W, H } = o, m = { l: 66, r: 16, t: 14, b: 30 }, s = scales(o.points, [], W, H, m), M = Math.max(...o.points.map(p => Math.abs(p[1]))) * 1.12 || 1;
@@ -54,14 +60,15 @@ export function residChart(o) {
 }
 // Chart for a paper: black on white, thin uniform lines, Arial, no grid.
 export function paperChart(o) {
-  const W = 800, H = 560, m = { l: 88, r: 24, t: 24, b: 70 }, s = scales(o.points, [o.main, ...o.cmp.map(c => c.f)], W, H, m), F = 'font-family="Arial, Helvetica, sans-serif"';
-  const tx = ticks(s.x0, s.x1, 7), ty = ticks(s.y0, s.y1, 6), L = [{ n: o.name, c: '#2f74b5', d: '' }, ...o.cmp.map(c => ({ n: c.name, c: c.color, d: c.dash }))];
+  const W = 800, H = 560, m = { l: 88, r: 24, t: 24, b: 70 }, s = scales([...o.points, ...o.out], [o.main, ...o.cmp.map(c => c.f), ...o.bands.flatMap(b => [b.lo, b.hi])], W, H, m), F = 'font-family="Arial, Helvetica, sans-serif"';
+  const tx = ticks(s.x0, s.x1, 7), ty = ticks(s.y0, s.y1, 6), L = [{ n: o.name, c: '#2f74b5', d: '' }, ...o.cmp.map(c => ({ n: c.name, c: c.color, d: c.dash })), ...o.bands.map(b => ({ n: b.name, b: b.kind }))];
+  const band = o.bands.map(b => { const [a, l] = ribbon(b, s); return `<g clip-path="url(#p)"><path d="${a}" fill="${b.kind === 'pi' ? '#eef4fa' : '#c3d9ee'}"/>${b.kind === 'pi' ? `<path d="${l}" fill="none" stroke="#6f9cc6" stroke-width="1.2" stroke-dasharray="5 4"/>` : ''}</g>`; }).join('');
   const line = (f, c, d) => `<path d="${path(f, s)}" fill="none" stroke="${c}" stroke-width="2.4" stroke-dasharray="${d}" clip-path="url(#p)"/>`, y0 = H - m.b;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><defs><clipPath id="p"><rect x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}"/></clipPath></defs><rect width="${W}" height="${H}" fill="#fff"/>
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><defs><clipPath id="p"><rect x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}"/></clipPath></defs><rect width="${W}" height="${H}" fill="#fff"/>${band}
 <g stroke="#000" stroke-width="1.3"><path d="M${m.l} ${m.t}V${y0}H${W - m.r}" fill="none"/>${ty.map(v => `<path d="M${m.l} ${r1(s.sy(v))}h-6"/>`).join('')}${tx.map(v => `<path d="M${r1(s.sx(v))} ${y0}v6"/>`).join('')}</g>
 <g ${F} font-size="17" fill="#000">${ty.map(v => `<text text-anchor="end" x="${m.l - 11}" y="${r1(s.sy(v)) + 6}">${esc(o.num(v))}</text>`).join('')}${tx.map(v => `<text text-anchor="middle" x="${r1(s.sx(v))}" y="${y0 + 25}">${esc(o.num(v))}</text>`).join('')}
-<text text-anchor="middle" font-size="19" x="${(m.l + W - m.r) / 2}" y="${H - 14}">${esc(o.xName)}</text><text text-anchor="middle" font-size="19" transform="translate(24 ${(m.t + y0) / 2}) rotate(-90)">${esc(o.yName)}</text>${L.length > 1 ? L.map((l, i) => `<path d="M${m.l + 18} ${m.t + 14 + i * 25}h34" stroke="${l.c}" stroke-width="2.4" stroke-dasharray="${l.d}"/><text x="${m.l + 62}" y="${m.t + 20 + i * 25}">${esc(l.n)}</text>`).join('') : ''}</g>
-${o.cmp.map(c => line(c.f, c.color, c.dash)).join('')}${line(o.main, '#2f74b5', '')}${o.points.map(p => `<circle cx="${r1(s.sx(p[0]))}" cy="${r1(s.sy(p[1]))}" r="4.5" fill="#000" stroke="#fff"/>`).join('')}</svg>`;
+<text text-anchor="middle" font-size="19" x="${(m.l + W - m.r) / 2}" y="${H - 14}">${esc(o.xName)}</text><text text-anchor="middle" font-size="19" transform="translate(24 ${(m.t + y0) / 2}) rotate(-90)">${esc(o.yName)}</text>${L.length > 1 ? L.map((l, i) => `${l.b ? `<rect x="${m.l + 18}" y="${m.t + 7 + i * 25}" width="34" height="14" fill="${l.b === 'pi' ? '#eef4fa' : '#c3d9ee'}"${l.b === 'pi' ? ' stroke="#6f9cc6" stroke-dasharray="5 4"' : ''}/>` : `<path d="M${m.l + 18} ${m.t + 14 + i * 25}h34" stroke="${l.c}" stroke-width="2.4" stroke-dasharray="${l.d}"/>`}<text x="${m.l + 62}" y="${m.t + 20 + i * 25}">${esc(l.n)}</text>`).join('') : ''}</g>
+${o.cmp.map(c => line(c.f, c.color, c.dash)).join('')}${line(o.main, '#2f74b5', '')}${o.points.map(p => `<circle cx="${r1(s.sx(p[0]))}" cy="${r1(s.sy(p[1]))}" r="4.5" fill="#000" stroke="#fff"/>`).join('')}${o.out.map(p => `<circle cx="${r1(s.sx(p[0]))}" cy="${r1(s.sy(p[1]))}" r="4.5" fill="#fff" stroke="#000" stroke-width="1.3"/>`).join('')}</svg>`;
 }
 
 // One quantity along x (growth analysis). The left and right margins are those of the main chart, so the charts line up.

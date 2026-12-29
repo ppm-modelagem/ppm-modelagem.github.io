@@ -87,8 +87,13 @@ export function nelderMead(f, x0, step, iters = 1500) {
 export function context(data) {
   const xs = [...new Set(data.map(d => d[0]))].sort((a, b) => a - b), lo = xs[0], hi = xs.at(-1);
   const gaps = xs.slice(1).map((v, i) => v - xs[i]).sort((a, b) => a - b);
-  return { lo, hi, L: hi - lo, mid: (lo + hi) / 2, gap: gaps[gaps.length >> 1], nx: xs.length };
+  return { lo, hi, L: hi - lo, mid: (lo + hi) / 2, gap: gaps[gaps.length >> 1], nx: xs.length, in: [xs[1] ?? lo, xs.at(-2) ?? hi] };
 }
+
+// Derivative of the curve at x with respect to each parameter.
+export const slopes = (m, p, x) => m.jac ? m.jac(x) : p.map((v, j) => {
+  const h = 6e-6 * (Math.abs(v) || 1e-3), q = p.slice(); q[j] = v + h; const u = m.f(x, q); q[j] = v - h; return (u - m.f(x, q)) / (2 * h);
+});
 
 // Statistics of a curve with given parameters; also used in the tests with the parameters Excel found.
 export function statistics(m, p, data) {
@@ -104,15 +109,14 @@ export function statistics(m, p, data) {
   // The workbook's adequacy test: Qm = sum of residual^2 / predicted, against chi-square with n - np - 1 degrees of freedom (never more than n - 4). It only means something when every predicted value is positive.
   const dq = n - Math.max(m.np, 3) - 1; r.qm = data.reduce((a, d, i) => a + (d[1] - pred[i]) ** 2 / pred[i], 0); r.chi = dq > 0 ? chi2Crit(dq) : null;
   if (df > 0) {
-    const J = data.map(d => p.map((v, j) => {
-      const h = 6e-6 * (Math.abs(v) || 1e-3), q = p.slice(); q[j] = v + h; const u = m.f(d[0], q); q[j] = v - h; return (u - m.f(d[0], q)) / (2 * h);
-    }));
-    const Q = J.every(r2 => r2.every(Number.isFinite)) ? qr(J, new Array(n).fill(0), 1e-7) : null;
+    const J = data.map(d => slopes(m, p, d[0]));
+    const Q = J.every(r2 => r2.every(Number.isFinite)) ? qr(J, new Array(n).fill(0), m.jac ? 1e-11 : 1e-7) : null;
     if (Q) {
       const { R, s } = Q, np = m.np, inv = []; // inverse of R, one column at a time
       for (let c = 0; c < np; c++) { const v = new Array(np).fill(0); for (let i = c; i >= 0; i--) { let t = i === c ? 1 : 0; for (let q = i + 1; q <= c; q++) t -= R[i][q] * v[q]; v[i] = t / R[i][i]; } inv.push(v); }
       const tc = tCrit(df);
       r.se = p.map((_, i) => r.rmse * Math.hypot(...inv.map(v => v[i])) / s[i]);
+      r.tc = tc; r.root = p.map((_, i) => inv.map(v => r.rmse * v[i] / s[i])); // root times its transpose is the covariance of the parameters
       r.t = p.map((v, i) => v / r.se[i]); r.pv = r.t.map(t => tTwoTail(t, df));
       r.lo = p.map((v, i) => v - tc * r.se[i]); r.hi = p.map((v, i) => v + tc * r.se[i]);
     }
@@ -150,11 +154,11 @@ export function fit(m, data) {
   }
   if (!best) return { id: m.id, reason: 'fail' };
   const p = m.out(best.t, best.beta, best.s, c);
-  if (!p.every(Number.isFinite)) return { id: m.id, reason: 'fail' };
+  if (!p.every(Number.isFinite) || (m.valid && !m.valid(p))) return { id: m.id, reason: 'fail' };
   const r = { id: m.id, ...statistics(m, p, data), flags: [] };
   if (!Number.isFinite(r.sse) || r.sse > best.sse * 1.001 + 1e-9 * r.sst) return { id: m.id, reason: 'fail' };
   const near = best.t.some((v, j) => { const [, a, b] = best.V[j], e = 1e-3 * (b - a); return v - a < e || b - v < e; });
-  if (m.id === 'bl' || m.id === 'bq') { if (p[2] >= c.hi - 1e-6 * c.L) r.flags.push('beyond'); }
+  if (m.knot === 2) { if (p[2] >= c.hi - 1e-6 * c.L) r.flags.push('beyond'); }
   else if (near) r.flags.push('limit');
   if (r.df > 0 && !r.se) r.flags.push('singular');
   const ys = data.map(d => d[1]), a = Math.min(...ys), b = Math.max(...ys);

@@ -1,4 +1,4 @@
-// The 23 models of the PPM workbook. Parameters keep the workbook's order (columns H, I, J... of row 8).
+// The 23 models of the PPM workbook (those with `sheet`), then 14 added on the site. The workbook's keep its order of parameters (columns H, I, J... of row 8).
 //
 // Every model is linear in some of its parameters. The fit searches only the others (theta) and solves the
 // linear ones exactly at each step, so nobody has to guess starting values as Excel's Solver requires.
@@ -6,6 +6,10 @@
 //   vars(c)            for each theta: [grid, lowest, highest]; c describes the data (see context() in fit.js)
 //   phi(t, s, c)(x)    columns that multiply the linear coefficients; what depends on theta alone is worked out once, before the points
 //   out(t, b, s, c)    theta + linear coefficients -> the workbook's parameters
+//   jac(x)             exact derivatives, for the models that are linear in every parameter
+//   asym(p)            value at infinity, only where the curve gets there too slowly to be read numerically
+//   valid(p)           false when the best curve has no meaning in this model
+//   knot               index of R in the models made of two pieces
 //   signs              variants of the curve (rising or falling rate...) searched separately
 const { exp, log, max, min, cos, sin, sqrt, abs, hypot, atan2, PI } = Math;
 const pow = Math.pow;
@@ -34,17 +38,17 @@ const expo = { // y = A + B e^(-r (x - lo)); the same curve serves RNB 2, Orskov
 };
 
 export const MODELS = [
-  { id: 'bl', sheet: 'Broken Line', np: 3,
+  { id: 'bl', sheet: 'Broken Line', np: 3, knot: 2,
     f: (x, [H, I, J]) => x < J ? H + I * (J - x) : H,
     vars: c => [[lin(c.lo, c.hi, 60), c.lo, c.hi]],
     phi: ([j]) => x => [1, max(j - x, 0)],
     out: ([j], [a, b]) => [a, b, j] },
-  { id: 'bq', sheet: 'Broken Quadratic', np: 3,
+  { id: 'bq', sheet: 'Broken Quadratic', np: 3, knot: 2,
     f: (x, [H, I, J]) => x < J ? H + I * (J - x) ** 2 : H,
     vars: c => [[lin(c.lo, c.hi + c.L, 60), c.lo, c.hi + 10 * c.L]],
     phi: ([j]) => x => [1, max(j - x, 0) ** 2],
     out: ([j], [a, b]) => [a, b, j] },
-  { id: 'sk', sheet: 'Saturation Kinetics', np: 4, minX: 0,
+  { id: 'sk', sheet: 'Saturation Kinetics', np: 4, minX: 0, asym: p => p[0],
     f: (x, [H, I, J, K]) => { const u = pow(x, K); return (J * I + H * u) / (I + u); },
     vars: c => [[lg(max(c.lo, c.hi / 50), c.hi * 2, 10), log(c.hi / 1e3), log(c.hi * 1e3)], [lin(.5, 8, 10), .05, 40]],
     phi: ([a, k]) => { const A = exp(a); return x => { const u = pow(x / A, k); return u === Infinity ? [0, 1] : [1 / (1 + u), u / (1 + u)]; }; },
@@ -151,5 +155,89 @@ export const MODELS = [
     vars: () => [[powerX.grid, powerX.lo, powerX.hi]],
     phi: ([b], s, c) => x => [1, pow(x / c.hi, b)],
     out: ([b], [y, a], s, c) => [y, a * pow(c.hi, -b), b] },
+
+  /* added on the site: requirement and dose-response */
+  { id: 'li', np: 2,
+    f: (x, [a, b]) => a + b * x, jac: x => [1, x],
+    vars: () => [],
+    phi: (t, s, c) => x => [1, (x - c.mid) / c.L],
+    out: (t, [A, B], s, c) => [A - B * c.mid / c.L, B / c.L] },
+  { id: 'qu', np: 3,
+    f: (x, [a, b, c]) => a + b * x + c * x * x, jac: x => [1, x, x * x],
+    vars: () => [],
+    phi: (t, s, c) => x => { const z = (x - c.mid) / c.L; return [1, z, z * z]; },
+    out: (t, [A, B, C], s, { mid: m, L }) => { const b = B / L, c = C / L ** 2; return [A - b * m + c * m * m, b - 2 * c * m, c]; } },
+  { id: 'cu', np: 4,
+    f: (x, [a, b, c, d]) => a + b * x + c * x * x + d * x ** 3, jac: x => [1, x, x * x, x ** 3],
+    vars: () => [],
+    phi: (t, s, c) => x => { const z = (x - c.mid) / c.L; return [1, z, z * z, z ** 3]; },
+    out: (t, [A, B, C, D], s, { mid: m, L }) => { const b = B / L, c = C / L ** 2, d = D / L ** 3; return [A - b * m + c * m * m - d * m ** 3, b - 2 * c * m + 3 * d * m * m, c - 3 * d * m, d]; } },
+  { id: 'b2', np: 4, knot: 3,
+    f: (x, [M, k, q, R]) => x < R ? M + k * (R - x) : M + q * (x - R),
+    vars: c => [[lin(c.in[0], c.in[1], 60), c.in[0], c.in[1]]], // at least two values of x on each side
+    phi: ([j]) => x => [1, max(j - x, 0), max(x - j, 0)],
+    out: ([j], [a, b, d]) => [a, b, d, j] },
+  { id: 'mm', np: 2, minX: 0,
+    f: (x, [M, K]) => M * x / (K + x),
+    vars: c => [[lg(c.hi / 100, c.hi * 5, 24), log(c.hi / 1e4), log(c.hi * 1e3)]],
+    phi: ([k]) => { const K = exp(k); return x => [x / (K + x)]; },
+    out: ([k], [M]) => [M, exp(k)] },
+  /* growth */
+  { id: 'vb', np: 3, // searched by the inflection m = ln(3B)/k
+    f: (x, [A, B, k]) => A * (1 - B * exp(-k * x)) ** 3,
+    vars: c => [rate(c, 12), place(c, 12)],
+    phi: ([r, m]) => { const k = exp(r); return x => [(1 - exp(-k * (x - m)) / 3) ** 3]; },
+    out: ([r, m], [A]) => { const k = exp(r); return [A, exp(k * m) / 3, k]; } },
+  { id: 'g4', np: 4, signs: [1, -1],
+    f: (x, [b, a, c, d]) => b + a * exp(-exp(-c * (x - d))),
+    vars: c => [rate(c, 12), place(c, 12)],
+    phi: ([r, d], s) => { const k = -s * exp(r); return x => [1, exp(-exp(k * (x - d)))]; },
+    out: ([r, d], [b, a], s) => [b, a, s * exp(r), d] },
+  /* milk and eggs */
+  { id: 'wo', np: 3, minX: 0,
+    f: (x, [a, b, c]) => a * pow(x, b) * exp(-c * x),
+    vars: c => [[[-1, -.4, -.1, .1, .3, .7, 1.5, 3, 6, 15], -12, 60], [[-5, -2, -.5, 0, .3, 1, 2, 4, 8, 16, 30].map(v => v / c.L), -200 / c.L, 200 / c.L]],
+    phi: ([b, k], s, c) => x => [pow(x / c.hi, b) * exp(-k * (x - c.lo))],
+    out: ([b, k], [a], s, c) => [a * pow(c.hi, -b) * exp(k * c.lo), b, k] },
+  { id: 'wi', np: 4,
+    f: (x, [a, b, c, k]) => a + b * exp(-k * x) + c * x,
+    vars: c => [[lg(.2 / c.L, 60 / c.L, 24), log(.05 / c.L), log(min(1e3 / c.L, 6 / c.gap))]],
+    phi: ([r], s, c) => { const k = -exp(r); return x => [1, exp(k * (x - c.lo)), (x - c.lo) / c.L]; },
+    out: ([r], [A, B, C], s, c) => { const k = exp(r); return [A - C * c.lo / c.L, B * exp(k * c.lo), C / c.L, k]; } },
+  { id: 'di', np: 4, // B is the specific growth rate at the lowest x of the data
+    f: (x, [a, b, c, d]) => a * exp(b * (1 - exp(-c * x)) / c - d * x),
+    vars: c => [rate(c, 8), rate(c, 8), [[-1, 0, .3, .8, 1.5, 3, 6].map(v => v / c.L), -200 / c.L, 200 / c.L]],
+    phi: ([b, r, d], s, c) => { const B = exp(b), k = exp(r); return x => { const z = x - c.lo; return [exp(-B * Math.expm1(-k * z) / k - d * z)]; }; },
+    out: ([b, r, d], [A], s, c) => { const B = exp(b), k = exp(r); return [A * exp(-B * Math.expm1(k * c.lo) / k + d * c.lo), B * exp(k * c.lo), k, d]; } },
+  /* peaks, degradation and gas */
+  { id: 'sb', np: 4,
+    f: (x, [b, a, c, s]) => b + a * exp(-((x - c) ** 2) / (2 * s * s)),
+    vars: c => [place(c, 15, .3, .3), [lg(.06 * c.L, 3 * c.L, 10), log(max(.02 * c.L, c.gap / 2)), log(20 * c.L)]],
+    phi: ([m, w]) => { const W = -.5 * exp(-2 * w); return x => [1, exp(W * (x - m) ** 2)]; },
+    out: ([m, w], [b, a]) => [b, a, m, exp(w)] },
+  { id: 'ln', np: 3, minX: 0,
+    f: (x, [a, m, s]) => x === 0 ? 0 : a * exp(-(log(x / m) ** 2) / (2 * s * s)),
+    vars: c => [[lg(max(c.lo, c.hi / 50), c.hi * 3, 14), log(c.hi / 1e3), log(c.hi * 1e3)], [lg(.08, 3, 10), log(.03), log(20)]],
+    phi: ([m, w]) => { const W = -.5 * exp(-2 * w); return x => [x === 0 ? 0 : exp(W * (log(x) - m) ** 2)]; },
+    out: ([m, w], [a]) => [a, exp(m), exp(w)] },
+  { id: 'bi', np: 4, // the faster part comes first; it cannot vanish before the second value of x
+    f: (x, [a, k, b, q]) => a * exp(-k * x) + b * exp(-q * x),
+    vars: c => { const v = [lg(.05 / c.L, 60 / c.L, 14), log(1e-3 / c.L), log(min(1e3 / c.L, 6 / c.gap))]; return [v, v]; },
+    phi: ([r, u], s, c) => { const k = -exp(r), q = -exp(u); return x => [exp(k * (x - c.lo)), exp(q * (x - c.lo))]; },
+    out: ([r, u], [A, B], s, c) => { const k = exp(r), q = exp(u), a = [A * exp(k * c.lo), k], b = [B * exp(q * c.lo), q]; return k >= q ? [...a, ...b] : [...b, ...a]; } },
+  { id: 's2', np: 5, valid: p => p[0] * p[2] >= 0, // the faster fraction comes first; two fractions of opposite sign have no meaning
+    f: (x, [V, k, W, q, L]) => V * sig(4 * k * (x - L) - 2) + W * sig(4 * q * (x - L) - 2),
+    vars: c => { const v = [lg(.1 / c.L, 15 / c.L, 8), log(1e-2 / c.L), log(1e3 / c.L)]; return [v, v, [lin(c.lo - .4 * c.L, c.lo + .4 * c.L, 7), c.lo - 3 * c.L, c.hi]]; },
+    phi: ([r, u, l]) => { const k = 4 * exp(r), q = 4 * exp(u); return x => [sig(k * (x - l) - 2), sig(q * (x - l) - 2)]; },
+    out: ([r, u, l], [V, W]) => u > r ? [W, exp(u), V, exp(r), l] : [V, exp(r), W, exp(u), l] },
 ];
 export const BY_ID = Object.fromEntries(MODELS.map(m => [m.id, m]));
+
+// What each model is usually chosen for. A model may serve more than one purpose; `book` is the workbook as it is.
+export const USES = {
+  book: MODELS.filter(m => m.sheet).map(m => m.id),
+  growth: ['gz', 'g4', 'l3', 'l4', 'ri', 'r5', 'vb', 'wb', 'sk', 'ga', 'h2', 'h3'],
+  dose: ['li', 'qu', 'cu', 'bl', 'bq', 'b2', 'mm', 'sk', 'l4', 'r1', 'r2'],
+  peak: ['wo', 'wi', 'di', 'cm', 'nm', 'nt', 'sb', 'ln'],
+  gas: ['or', 's2', 'bi', 'du', 'd2', 'l4', 'gz', 'sk'],
+};

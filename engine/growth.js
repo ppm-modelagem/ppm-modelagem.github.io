@@ -4,9 +4,9 @@
 import { fit } from './fit.js';
 const { max, min } = Math;
 
-const S = new Set(['sk', 'l3', 'l4', 'nm', 'r1', 'wb', 'r5', 'ri', 'gz', 'ns', 'nss', 'ga']); // sheets with points, phases and sums
-const FIRST = new Set(['sk', 'l3', 'l4', 'wb', 'r5', 'ri', 'gz']); // tables that start at the first x; the others start one step later
-const PART_A = new Set(['gz', 'ri', 'wb', 'r5']); // sheets with "Pi weight / a"
+const S = new Set(['sk', 'l3', 'l4', 'nm', 'r1', 'wb', 'r5', 'ri', 'gz', 'ns', 'nss', 'ga', 'vb', 'g4']); // sheets with points, phases and sums (and the two growth curves added on the site)
+const FIRST = new Set(['sk', 'l3', 'l4', 'wb', 'r5', 'ri', 'gz', 'vb', 'g4']); // tables that start at the first x; the others start one step later
+const PART_A = new Set(['gz', 'ri', 'wb', 'r5', 'vb']); // sheets with "Pi weight / a"
 
 // y, velocity and acceleration at x, by eighth-order differences. Near the lowest x a model accepts, the step shrinks.
 export function motion(m, p, lo, hi) {
@@ -24,7 +24,7 @@ export function critical(a, b) {
   return Number.isFinite(x) && x > 0 ? x : null;
 }
 export function growth(m, p, lo, hi) {
-  if (m.id === 'bl' || m.id === 'bq') return null; // two pieces joined at R have no acceleration to analyse
+  if (m.knot) return null; // two pieces joined at R have no acceleration to analyse
   const power = m.id === 'h2' || m.id === 'h3', step = (hi - lo) / (power ? 100 : 3000), from = power || FIRST.has(m.id) ? 0 : 1;
   const at = motion(m, p, lo, hi), G = Array.from({ length: power ? 103 : 3001 }, (_, i) => at(lo + step * (i + from))), N = G.length - 1;
   if (!G.every(q => Number.isFinite(q.y + q.v + q.a))) return null;

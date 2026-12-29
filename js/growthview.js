@@ -26,7 +26,7 @@ export function growthPart(c) {
   const { r, T, fmt, pct } = c; if (!r) return `<p class="note-box">${c.two ? T.two : T.bad}</p>`;
   const star = q => q.edge ? ' *' : '', X = esc(c.X), Y = esc(c.Y), P = r.Pi;
   const rates = `<dl class="stats">${[[T.vmax, fmt(r.fast.v)], [T.vmean, fmt(r.mean)], ...(r.share ? [[T.share, pct(r.share)]] : []), [T.kemax, `${fmt(r.ke.ke)}<span>${T.kex(fmt(r.ke.x), fmt(r.ke.y), X, Y)}</span>`]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
-  return `<p class="lead2">${P ? T.peak(fmt(P.x), fmt(P.y), fmt(P.v), X, Y) : r.critical || !r.points ? T.na : T.none}</p>`
+  return `<p class="lead2">${P ? T.peak(fmt(P.x), fmt(P.y), fmt(P.v), X, Y) : r.critical || !r.points ? (c.own ? T.nb : T.na) : T.none}</p>`
     + part(T.h.va, (c.cmp.length ? '<ul class="legend"></ul>' : '') + chart('v', T.v) + chart('a', T.a) + (P ? table([T.point, X, Y, T.a], [[tag('P1', T.P1) + star(r.P1), fmt(r.P1.x), fmt(r.P1.y), fmt(r.P1.value)], [tag('Pi', T.Pi), fmt(P.x), fmt(P.y), '0'], [tag('P2', T.P2) + star(r.P2), fmt(r.P2.x), fmt(r.P2.y), fmt(r.P2.value)]]) + (r.P1.edge || r.P2.edge ? `<p class="small">${T.edge}</p>` : '') : '') + rates)
     + (r.critical ? part(T.h.crit, `<p class="small">${T.critd}</p>` + table([T.point, X, Y], r.critical.map((q, j) => q ? [T.critof[j], fmt(q.x), fmt(q.y)] : [T.critof[j], T.nocrit, '']))) : '')
     + part(T.h.force, `<p class="small">${T.def(r.critical ? 100 : 3000)}</p><div class="force">${forcePart(c)}</div>`)
