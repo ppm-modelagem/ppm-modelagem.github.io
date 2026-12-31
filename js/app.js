@@ -2,6 +2,7 @@ import { BY_ID, MODELS, USES } from '../engine/models.js';
 import { rank, context } from '../engine/fit.js';
 import { valueAt, extreme, whereIs, reach } from '../engine/calc.js';
 import { growth } from '../engine/growth.js';
+import { pairs } from '../engine/versus.js';
 import { generate } from '../engine/generate.js';
 import { TEXT, UI, LANGS, GROW } from './text.js';
 import { EXAMPLES } from './examples.js';
@@ -12,7 +13,8 @@ import { number as parse, rewrite, pasted, cells } from './parse.js';
 
 const $ = s => document.querySelector(s), MAX = 1000, MIN = 5, KEY = 'ppm-data';
 const CMP = [{ color: '#d9601a', dash: '9 6' }, { color: '#12a07a', dash: '2 6' }];
-const S = { lang: 'pt', rows: [], x: '', y: '', sel: null, cmp: [], res: null, points: [], state: 'empty', done: 0, bad: 0, over: false, view: 'fit', force: 'growth', gen: null, out: [], use: 'all', all: [], band: { ci: false, pi: false }, calc: { x: '', y: '', part: '95', base: 'max' } };
+const S = { lang: 'pt', rows: [], x: '', y: '', sel: null, cmp: [], res: null, points: [], state: 'empty', done: 0, bad: 0, over: false, view: 'fit', force: 'growth', gen: null, out: [], use: 'all', final: null, all: [], band: { ci: false, pi: false }, calc: { x: '', y: '', part: '95', base: 'max' } };
+// S.final: the curve the person chose as the final one, before or after the fit; null: the best by AICc. S.sel is the one on the screen
 // S.points: the points of the fit; S.out: those left out of it, each [x, y, row]
 const t = () => UI[S.lang], li = () => LANGS.indexOf(S.lang), name = id => TEXT[id].n[li()];
 const axis = k => S[k].trim() || k, locale = () => ({ pt: 'pt-BR', en: 'en-US', es: 'es' })[S.lang];
@@ -53,7 +55,7 @@ const kept = () => { const rows = S.rows.filter(r => r.some(c => c.trim())); ret
 let timer, source = null;
 function changed(delay = 200) {
   read(); count(); clearTimeout(timer);
-  try { localStorage.setItem(KEY, JSON.stringify({ l: S.lang, x: S.x, y: S.y, g: S.gen, u: S.use, ...kept() })); } catch { /* private mode: the data stay on the page only */ }
+  try { localStorage.setItem(KEY, JSON.stringify({ l: S.lang, x: S.x, y: S.y, g: S.gen, u: S.use, f: S.final ?? undefined, ...kept() })); } catch { /* private mode: the data stay on the page only */ }
   timer = setTimeout(run, delay);
 }
 function load(rows, x = '', y = '', g = null) {
@@ -92,18 +94,35 @@ function run() {
 // Ranks the fitted models of the chosen purpose. Nothing is fitted again.
 function choose() {
   S.res = rank(S.use === 'all' ? S.all : S.all.filter(r => USES[S.use].includes(r.id))); S.state = S.res.ranked.length ? 'ok' : S.use === 'all' ? 'fail' : 'none';
-  if (!S.res.ranked.some(r => r.id === S.sel)) S.sel = S.res.ranked[0]?.id;
+  if (!S.res.ranked.some(r => r.id === S.sel)) S.sel = finalId();
   S.cmp = S.cmp.filter(c => c !== S.sel && S.res.ranked.some(r => r.id === c));
 }
+const finalId = () => S.res.ranked.some(r => r.id === S.final) ? S.final : S.res.ranked[0]?.id;
+function setFinal(id) { // before the fit it is only kept; afterwards the result opens on it
+  S.final = id || null; changedUse(); if (!S.res || S.state === 'busy') return drawFinal();
+  if (S.final && S.use !== 'all' && !USES[S.use].includes(S.final)) { S.use = 'all'; changedUse(); }
+  choose(); if (S.state === 'ok') { S.sel = finalId(); S.cmp = S.cmp.filter(c => c !== S.sel); } render();
+}
+function drawFinal() { // the choice in the data panel: by name before the fit, from the best to the worst afterwards
+  const T = t().fin, by = L => L.slice().sort((a, b) => name(a).localeCompare(name(b), locale())), one = (id, label = name(id), off = false) => `<option value="${id}"${id === S.final ? ' selected' : ''}${off ? ' disabled' : ''}>${label}</option>`; let h = '';
+  if (S.res && S.state !== 'fail') {
+    const { ranked, rest } = S.res, seen = new Set([...ranked, ...rest].map(r => r.id)), more = by(S.all.filter(r => !seen.has(r.id) && !r.reason && r.aicc !== null).map(r => r.id)), none = by(MODELS.map(m => m.id).filter(id => !ranked.some(r => r.id === id) && !more.includes(id)));
+    h = ranked.map(r => one(r.id, `${r.place}. ${name(r.id)}`)).join('') + (more.length ? `<optgroup label="${T.more}">${more.map(id => one(id)).join('')}</optgroup>` : '') + (none.length ? `<optgroup label="${T.none}">${none.map(id => one(id, name(id), true)).join('')}</optgroup>` : '');
+  } else h = by(MODELS.map(m => m.id)).map(id => one(id)).join('');
+  $('#final').innerHTML = `<option value="">${T.auto}</option>${h}`; $('#final').value = S.final ?? '';
+}
 function setUse(u) { S.use = u; S.sel = null; choose(); changedUse(); render(true); ($('#use') ?? $('[data-use]'))?.focus({ preventScroll: true }); }
-const changedUse = () => { try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) localStorage.setItem(KEY, JSON.stringify({ ...d, u: S.use })); } catch { /* private mode */ } };
+const changedUse = () => { try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) localStorage.setItem(KEY, JSON.stringify({ ...d, u: S.use, f: S.final ?? undefined })); } catch { /* private mode */ } };
 
 /* result */
 const get = id => S.res.ranked.find(r => r.id === id), curve = r => x => BY_ID[r.id].f(x, r.p);
 const sym = tex => `<span class="sym">${mathml(tex)}</span>`;
 function headline() {
+  const F = t().fin, mine = S.final && get(S.final), back = `<button type="button" class="link" data-final="">${F.back}</button>`, extra = `${S.use === 'all' ? '' : ' ' + t().among(USES[S.use].length)}${S.out.length ? ` <b>${t().outn(S.out.length)}</b>` : ''}`;
+  if (mine) return `<h1>${F.h(name(mine.id))}</h1><p class="lead">${S.gen ? `<b>${t().genlead(name(S.gen))}</b> ` : ''}${mine.place === 1 ? F.first : F.place(mine.place, S.res.ranked.length, fixed(mine.delta, 1), name(S.res.ranked[0].id))}${extra} ${mine.id === S.res.ranked[0].id ? '' : back}</p>`;
+  const lost = !S.final ? '' : `<p class="warn">${F.lost(name(S.final), S.use !== 'all' && !USES[S.use].includes(S.final) ? F.outside : t().reason[S.all.find(r => r.id === S.final)?.reason ?? 'n'])}</p>`;
   const [a, ...rest] = S.res.ranked, twin = rest.find(r => r.place === 1), next = rest.find(r => r.place !== 1), d = next && fixed(next.delta, 1);
-  return `<h1>${twin ? t().tie(name(a.id), name(twin.id)) : t().best(name(a.id))}</h1><p class="lead">${S.gen ? `<b>${t().genlead(name(S.gen))}</b> ` : ''}${next ? (next.delta < 2 ? t().close(name(next.id), d) : t().lead(name(next.id), d)) : ''}${S.use === 'all' ? '' : ' ' + t().among(USES[S.use].length)}${S.out.length ? ` <b>${t().outn(S.out.length)}</b>` : ''}</p>`;
+  return `<h1>${twin ? t().tie(name(a.id), name(twin.id)) : t().best(name(a.id))}</h1><p class="lead">${S.gen ? `<b>${t().genlead(name(S.gen))}</b> ` : ''}${next ? (next.delta < 2 ? t().close(name(next.id), d) : t().lead(name(next.id), d)) : ''}${extra}</p>${lost}`;
 }
 const grown = new WeakMap(); // growth analysis of each fitted model, worked out when it is first needed
 const grow = r => { if (!grown.has(r)) { const xs = S.points.map(p => p[0]); grown.set(r, growth(BY_ID[r.id], r.p, Math.min(...xs), Math.max(...xs))); } return grown.get(r); };
@@ -125,7 +144,23 @@ function drawChart(first) {
   const r = get(S.sel), c = chartData(), out = mainChart({ ...c, ...chartBox(), others: S.res.ranked.filter(q => q.id !== S.sel && !S.cmp.includes(q.id)).map(q => ({ id: q.id, f: curve(q) })), label: t().chart(name(r.id)) });
   $('.plot').innerHTML = out.svg + '<div class="tip"></div>'; $('.plot').classList.toggle('draw', !!first);
   $('.legend').innerHTML = legend(c, true); $('.bands').innerHTML = ['ci', 'pi'].map(k => `<label><input type="checkbox" data-band="${k}"${S.band[k] ? ' checked' : ''}${r.root ? '' : ' disabled'}><svg viewBox="0 0 28 12" aria-hidden="true"><rect class="c-band ${k}" x="1" y="1" width="26" height="10"/>${k === 'pi' ? '<path class="c-edge" d="M1 1h26M1 11h26"/>' : ''}</svg>${t()[k + '95']}</label>`).join('') + (r.root ? S.band.ci || S.band.pi ? `<p class="small">${t().bandd}</p>` : '' : `<p class="small">${t().noband}</p>`);
+  $('.now').innerHTML = S.sel === finalId() ? '' : `${t().fin.now(name(r.id))} <button type="button" class="btn ghost" data-final="${r.id}">${t().fin.set}</button>`; drawVersus();
   hover(out.s, out.m, r);
+}
+/* statistical comparison of the curves on the chart: the selected one and those ticked in Compare (engine/versus.js) */
+let versusMemo = ['', null];
+function versusNow() { const L = [S.sel, ...S.cmp].map(get), k = L.map(r => r.id).join(); if (versusMemo[0] !== k || versusMemo[1] !== S.points || versusMemo[2] !== S.all) versusMemo = [k, S.points, S.all, pairs(L, S.points)]; return versusMemo[3]; }
+const versusP = q => q.p === null ? null : S.cmp.length > 1 ? q.holm : q.p, eqp = p => { const v = pval(p); return v.startsWith('<') ? `p ${v}` : `p = ${v}`; };
+function versusSays(q) {
+  const V = t().vs, a = name(q.small), b = name(q.large), p = versusP(q); if (q.kind === 'same') return V.same(a, b); if (p === null) return V.none(a, b);
+  if (q.kind === 'F') return p < .05 ? V.fyes(b, a, eqp(p)) : V.fno(a, b, eqp(p)); const c = name(q.better), d = q.better === q.small ? b : a; return p < .05 ? V.yes(c, d, eqp(p)) : V.no(name(q.a), name(q.b), eqp(p));
+}
+const versusStat = (q, f = v => fixed(v, 2)) => q.p === null ? '' : q.kind === 'F' ? `F (${q.df.join('; ')}) = ${f(q.stat)}` : `t (${q.df[0]}) = ${f(Math.abs(q.stat))}`;
+function drawVersus() {
+  const e = $('.versus'); e.hidden = !S.cmp.length; if (!S.cmp.length) { e.innerHTML = ''; return; } const V = t().vs, L = versusNow(), many = S.cmp.length > 1, open = !!e.querySelector('details')?.open;
+  const head = [V.pair, V.test, V.stat, 'p', ...(many ? [V.holm] : []), V.daicc, V.gap(esc(axis('y')))];
+  e.innerHTML = `<h2>${V.h}</h2><ul>${L.map(q => `<li>${versusSays(q)}</li>`).join('')}</ul>${grid(head, L.map(q => [`${name(q.a)} × ${name(q.b)}`, q.p === null ? '–' : V.kinds[q.kind], `<span class="nw">${versusStat(q) || '–'}</span>`, q.p === null ? '–' : `<span class="nw">${pval(q.p)}</span>`, ...(many ? [q.p === null ? '–' : `<b class="nw">${pval(q.holm)}</b>`] : []), q.daicc === null ? '–' : fixed(Math.abs(q.daicc), 1), q.kind === 'same' ? '0' : `${fmt(q.gap.d, 3)} <span class="at">(${esc(axis('x'))} = ${fmt(q.gap.x, 3)})</span>`]))}
+  <details class="all"${open ? ' open' : ''}><summary>${V.how}</summary><p>${V.howd}</p><p>${V.sense}</p><div class="refs">${V.refs.map(q => `<p>${q}</p>`).join('')}</div></details>`;
 }
 function legend(c, others) {
   const key = (st, n) => `<li><svg viewBox="0 0 28 10" aria-hidden="true"><path d="M2 5h24" fill="none" stroke-linecap="round" ${st}/></svg>${esc(n)}</li>`;
@@ -157,7 +192,7 @@ function rankTable() {
   const T = t(), full = S.cmp.length >= CMP.length;
   return `<div class="rank-head"><h2>${T.models}</h2><label class="field"><span>${T.use}</span><select id="use">${['all', 'growth', 'dose', 'peak', 'gas', 'book'].map(k => `<option value="${k}"${k === S.use ? ' selected' : ''}>${T.uses[k]} (${k === 'all' ? MODELS.length : USES[k].length})</option>`).join('')}</select></label><p>${T.order}. ${T.cmphelp}</p></div><div class="scroll"><table class="t rank"><thead><tr><th scope="col"><span class="sr">#</span></th><th scope="col" class="l">${T.model}</th><th scope="col" class="opt2">${T.r2a}</th><th scope="col" class="opt">${T.aicc}</th><th scope="col">${T.delta}</th><th scope="col">${T.cmp}</th></tr></thead><tbody>${S.res.ranked.map(r => {
     const on = r.id === S.sel, ck = S.cmp.includes(r.id);
-    return `<tr data-id="${r.id}" aria-selected="${on}"><td>${r.place}</td><th scope="row" class="l"><button type="button" aria-pressed="${on}">${name(r.id)}${r.flags.length ? `<span class="note">${T.care}</span>` : ''}</button></th><td class="opt2">${fixed(r.r2adj, 4)}</td><td class="opt">${fixed(r.aicc, 1)}</td><td>${r.delta ? fixed(r.delta, 1) : '0'}</td><td><input type="checkbox" aria-label="${esc(T.cmpone(name(r.id)))}"${ck ? ' checked' : ''}${on || (full && !ck) ? ' disabled' : ''}></td></tr>`;
+    return `<tr data-id="${r.id}" aria-selected="${on}"><td>${r.place}</td><th scope="row" class="l"><button type="button" aria-pressed="${on}">${name(r.id)}${r.id === S.final ? `<span class="note fin">${T.fin.tag}</span>` : ''}${r.flags.length ? `<span class="note">${T.care}</span>` : ''}</button></th><td class="opt2">${fixed(r.r2adj, 4)}</td><td class="opt">${fixed(r.aicc, 1)}</td><td>${r.delta ? fixed(r.delta, 1) : '0'}</td><td><input type="checkbox" aria-label="${esc(T.cmpone(name(r.id)))}"${ck ? ' checked' : ''}${on || (full && !ck) ? ' disabled' : ''}></td></tr>`;
   }).join('')}</tbody></table></div>${S.res.rest.length ? `<details class="all"><summary>${T.out} (${S.res.rest.length})</summary><ul>${S.res.rest.map(r => `<li><b>${name(r.id)}</b>: ${T.reason[r.reason ?? 'n']}</li>`).join('')}</ul></details>` : ''}`;
 }
 function detail() {
@@ -201,10 +236,11 @@ function fitPart(r, x, l, num, tiny) {
   ${x.r.length ? `<div class="refs"><h3>${T.ref}</h3>${x.r.map(q => `<p>${esc(q)}</p>`).join('')}</div>` : ''}`;
 }
 function render(first) {
-  const el = $('#result'), T = t(); el.classList.remove('busy'); $('#gen').disabled = !(source ?? S).res; $('#dl').disabled = S.state !== 'ok' && !(S.state === 'busy' && S.res);
+  const el = $('#result'), T = t(); el.classList.remove('busy'); drawFinal(); $('#gen').disabled = !(source ?? S).res; $('#dl').disabled = S.state !== 'ok' && !(S.state === 'busy' && S.res);
   const say = (h, p) => { el.innerHTML = `<div class="blank"><h1>${h}</h1><p>${p}</p></div>`; };
   if (S.res && S.state !== 'fail' && S.state !== 'none') {
-    el.innerHTML = `${headline()}<div class="top"><figure><div class="plot"></div><ul class="legend"></ul><div class="bands"></div></figure><div class="ranking">${rankTable()}</div><section class="detail">${detail()}</section></div>`; drawChart(first); drawDetail();
+    el.innerHTML = `${headline()}<div class="top"><figure><div class="now"></div><div class="plot"></div><ul class="legend"></ul><div class="bands"></div></figure><div class="ranking">${rankTable()}</div><section class="versus" hidden></section><section class="detail">${detail()}</section></div>`; drawChart(first); drawDetail();
+    const L = $('.ranking'), at = L.querySelector('[aria-selected=true]'); if (at && L.scrollHeight > L.clientHeight && at.offsetTop + at.offsetHeight > L.clientHeight) L.scrollTop = at.offsetTop - L.clientHeight / 2; // a curve far down the list stays in sight
   } else if (S.state === 'busy') el.innerHTML = `<div aria-busy="true"><h1>${T.working}</h1><div class="meter"><i style="transform:scaleX(0)"></i></div><div class="top skel"><i style="height:420px"></i><i style="height:420px"></i></div></div>`;
   else if (S.state === 'none') say(T.usen, `${T.usend}</p><p><button type="button" class="btn" data-use="all">${T.showall}</button>`); else if (S.state === 'few') say(T.few, T.fewd(S.points.length)); else if (S.state === 'flat') say(T.flat, T.flatd); else if (S.state === 'fail') say(T.fail, T.faild); else say(T.empty, T.emptyd);
 }
@@ -224,9 +260,11 @@ function png() {
   img.onload = () => { const c = document.createElement('canvas'); c.width = 3200; c.height = Math.round(3200 * img.height / img.width); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); c.toBlob(b => save(b, `${file()}.png`)); };
   img.src = url;
 }
+const versusRows = () => { const V = t().vs; return [[V.pair, V.test, V.stat, V.df1, V.df2, 'p', V.holm, V.daicc, V.gap(axis('y')), axis('x'), V.says], ...versusNow().map(q => [`${name(q.a)} × ${name(q.b)}`, q.p === null ? null : V.kinds[q.kind], q.p === null ? null : Math.abs(q.stat), q.df?.[0], q.df?.[1], q.p, q.holm, q.daicc === null ? null : Math.abs(q.daicc), q.gap.d, q.gap.x, versusSays(q).replace(/<[^>]+>/g, '')])]; };
 function csv() { // semicolon and decimal comma in Portuguese and Spanish, as Excel expects there
   const T = t(), en = S.lang === 'en', q = v => v === null || v === undefined ? '' : typeof v === 'number' ? (en ? String(v) : String(v).replace('.', ',')) : `"${(/^[=+\-@]/.test(v) ? "'" : '') + v.replace(/"/g, '""')}"`, r = get(S.sel), l = li(), plain = s => s.replace(/[_{}]/g, '');
-  const rows = growing() ? growthRows(growCtx()) : [['#', T.model, T.st.np, T.st.r2, T.st.r2adj, T.st.sse, T.st.rmse, T.st.aicc, T.delta, T.st.bic, T.st.qm, T.st.chi], ...S.res.ranked.map(m => [m.place, name(m.id), m.np, m.r2, m.r2adj, m.sse, m.rmse, m.aicc, m.delta, m.bic, m.qm, m.chi]), [],
+  const rows = growing() ? growthRows(growCtx()) : [['#', T.model, T.st.np, T.st.r2, T.st.r2adj, T.st.sse, T.st.rmse, T.st.aicc, T.delta, T.st.bic, T.st.qm, T.st.chi, T.fin.tag], ...S.res.ranked.map(m => [m.place, name(m.id), m.np, m.r2, m.r2adj, m.sse, m.rmse, m.aicc, m.delta, m.bic, m.qm, m.chi, m.id === finalId() ? T.fin.yes : null]), [],
+    ...(S.cmp.length ? [...versusRows(), []] : []),
     [T.model, T.par, '', T.est, T.se, `${T.ci} (1)`, `${T.ci} (2)`, T.pv], ...S.res.ranked.flatMap(m => TEXT[m.id].p.map((p, i) => [name(m.id), plain(p[0]), p[1 + l], m.p[i], m.se?.[i], m.lo?.[i], m.hi?.[i], m.pv?.[i]])), [],
     [name(r.id)], [axis('x'), axis('y'), T.pred, T.res], ...S.points.map((p, i) => [p[0], p[1], r.pred[i], p[1] - r.pred[i]]), ...S.out.map(p => [p[0], p[1], null, null, T.isout])];
   return '\ufeff' + rows.map(a => a.map(q).join(en ? ',' : ';')).join('\r\n');
@@ -241,7 +279,8 @@ async function xlsx() {
   calc.push([C.note]);
   const sheets = [
     { name: N.data, rows: [[X, Y, `${T.pred} (${name(r.id)})`, T.res, T.state], ...S.points.map((p, i) => [p[0], p[1], r.pred[i], p[1] - r.pred[i], T.isin]), ...S.out.map(p => [p[0], p[1], null, null, T.isout])] },
-    { name: N.models, rows: [['#', T.model, T.st.np, T.st.r2, T.st.r2adj, T.st.sse, T.st.rmse, T.st.aicc, T.delta, T.st.bic, T.st.qm, T.st.chi], ...S.res.ranked.map(q => [q.place, name(q.id), q.np, q.r2, q.r2adj, q.sse, q.rmse, q.aicc, q.delta, q.bic, q.qm, q.chi])] },
+    { name: N.models, rows: [['#', T.model, T.st.np, T.st.r2, T.st.r2adj, T.st.sse, T.st.rmse, T.st.aicc, T.delta, T.st.bic, T.st.qm, T.st.chi, T.fin.tag], ...S.res.ranked.map(q => [q.place, name(q.id), q.np, q.r2, q.r2adj, q.sse, q.rmse, q.aicc, q.delta, q.bic, q.qm, q.chi, q.id === finalId() ? T.fin.yes : null])] },
+    ...(S.cmp.length ? [{ name: N.versus, rows: [...versusRows(), [], [T.vs.howd], [T.vs.sense]] }] : []),
     { name: N.pars, rows: [[T.model, T.par, '', T.est, T.se, ...ci(T.ci), T.pv], ...S.res.ranked.flatMap(q => TEXT[q.id].p.map((p, i) => [name(q.id), plain(p[0]), p[1 + l], q.p[i], q.se?.[i], q.lo?.[i], q.hi?.[i], q.pv?.[i]]))] },
     { name: N.curve, rows: [[X, `${Y} (${name(r.id)})`, ...ci(T.ci95), ...ci(T.pi95)], ...Array.from({ length: 201 }, (_, i) => { const v = valueAt(m, r, c.lo + c.L * i / 200); return [v.x, v.y, ...lim(v.y, v.mean), ...lim(v.y, v.one)]; })] },
     { name: N.calc, rows: calc, heads }, ...(g ? [{ name: N.growth, rows: growthRows(growCtx()), heads: [] }] : []),
@@ -251,7 +290,7 @@ async function xlsx() {
 const b64 = { enc: s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), dec: s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))) };
 const ACTIONS = {
   png, svg: () => save(new Blob([figure()], { type: 'image/svg+xml' }), `${file()}.svg`), xlsx, csv: () => save(new Blob([csv()], { type: 'text/csv;charset=utf-8' }), growing() ? `${file()}.csv` : 'ppm.csv'), print: () => window.print(),
-  link: () => copy(`${location.origin}${location.pathname}?lang=${S.lang}#d=${b64.enc(JSON.stringify({ x: S.x, y: S.y, g: S.gen ?? undefined, u: S.use === 'all' ? undefined : S.use, p: [...S.points, ...S.out].sort((a, b) => a[2] - b[2]).flatMap(p => [p[0], p[1]]), o: S.out.length ? [...S.points, ...S.out].sort((a, b) => a[2] - b[2]).flatMap((p, i) => S.out.includes(p) ? [i] : []) : undefined }))}`),
+  link: () => copy(`${location.origin}${location.pathname}?lang=${S.lang}#d=${b64.enc(JSON.stringify({ x: S.x, y: S.y, g: S.gen ?? undefined, u: S.use === 'all' ? undefined : S.use, f: S.final ?? undefined, p: [...S.points, ...S.out].sort((a, b) => a[2] - b[2]).flatMap(p => [p[0], p[1]]), o: S.out.length ? [...S.points, ...S.out].sort((a, b) => a[2] - b[2]).flatMap((p, i) => S.out.includes(p) ? [i] : []) : undefined }))}`),
 };
 
 /* language and events */
@@ -263,9 +302,10 @@ function setLang(l, redraw = true) {
   for (const k of ['x', 'y']) { const i = $(`#${k}name`); i.placeholder = k; i.setAttribute('aria-label', T[k + 'name']); }
   $('#examples').innerHTML = `<option value="">${T.choose}</option>` + [false, true].map(own => `<optgroup label="${T[own ? 'newex' : 'oldex']}">${EXAMPLES.map(([id, d, n], i) => !!n === own ? `<option value="${i}">${name(id)}, ${T.sheet(d.length)}</option>` : '').join('')}</optgroup>`).join('');
   menu();
-  if (redraw) { drawRows(); count(); render(); }
+  drawFinal(); if (redraw) { drawRows(); count(); render(); }
 }
 function menu() { const T = t(), G = S.view === 'growth' ? { pngd: GROW[S.lang].pngd, csvd: GROW[S.lang].csvd } : {}; $('#menu').innerHTML = ['png', 'svg', 'xlsx', 'csv', 'print', 'link'].map(k => `<button type="button" data-do="${k}"><b>${T[k]}</b><span>${G[k + 'd'] ?? T[k + 'd']}</span></button>`).join(''); }
+$('#final').onchange = e => setFinal(e.target.value);
 const openExample = i => { const [id, d, n] = EXAMPLES[i]; if (S.use !== 'all' && !USES[S.use].includes(id)) S.use = 'all'; load(d.map(p => p.map(cellText)), n?.[0][li()], n?.[1][li()]); };
 $('#langs').onclick = e => { const l = e.target.dataset.lang; if (l) setLang(l); };
 $('#examples').onchange = e => { if (e.target.value) openExample(+e.target.value); };
@@ -346,6 +386,7 @@ $('#result').addEventListener('change', e => {
 });
 $('#result').addEventListener('input', e => { const k = e.target.dataset.calc; if (k && k !== 'base') { S.calc[k] = e.target.value; drawCalc(); if (k === 'part') drawChart(); } });
 $('#result').addEventListener('click', e => {
+  if (e.target.dataset.final !== undefined) { setFinal(e.target.dataset.final); return $('#final').focus({ preventScroll: true }); }
   if (e.target.dataset.use) return setUse(e.target.dataset.use);
   if (e.target.dataset.off !== undefined) return toggle(+e.target.dataset.off);
   if (e.target.id === 'latex') return copy(TEXT[S.sel].tex.replace(/\\cases\{(.*?)\}\{(x<R)\}\{(.*?)\}\{x≥R\}/, '\\begin{cases}$1 & x<R\\\\ $3 & x\\ge R\\end{cases}').replace(/β/g, '\\beta').replace(/λ/g, '\\lambda '));
@@ -370,7 +411,7 @@ const ask = new URLSearchParams(location.search).get('lang') ?? saved('ppm-lang'
 setLang(LANGS.includes(ask) ? ask : 'en', false);
 let start = null;
 try {
-  if (location.hash.startsWith('#d=')) { const d = JSON.parse(b64.dec(location.hash.slice(3))), p = d.p.map(Number); if (p.every(Number.isFinite)) start = [Array.from({ length: p.length / 2 }, (_, i) => [cellText(p[2 * i]), cellText(p[2 * i + 1])]), String(d.x ?? ''), String(d.y ?? ''), d.g]; d.o?.forEach(i => { if (start?.[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; history.replaceState(null, '', location.pathname + location.search); }
-  else { const d = JSON.parse(saved(KEY)); if (d?.rows?.length) start = [d.rows.map(r => r.map(c => rewrite(String(c ?? ''), d.l === 'en', en()))), d.x, d.y, d.g]; if (start) { d.o?.forEach(i => { if (start[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; } }
+  if (location.hash.startsWith('#d=')) { const d = JSON.parse(b64.dec(location.hash.slice(3))), p = d.p.map(Number); if (p.every(Number.isFinite)) start = [Array.from({ length: p.length / 2 }, (_, i) => [cellText(p[2 * i]), cellText(p[2 * i + 1])]), String(d.x ?? ''), String(d.y ?? ''), d.g]; d.o?.forEach(i => { if (start?.[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; if (BY_ID[d.f]) S.final = d.f; history.replaceState(null, '', location.pathname + location.search); }
+  else { const d = JSON.parse(saved(KEY)); if (d?.rows?.length) start = [d.rows.map(r => r.map(c => rewrite(String(c ?? ''), d.l === 'en', en()))), d.x, d.y, d.g]; if (start) { d.o?.forEach(i => { if (start[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; } if (BY_ID[d?.f]) S.final = d.f; }
 } catch { /* broken link or storage: open the example */ }
 if (start) load(...start); else { $('#examples').value = '0'; openExample(0); }
