@@ -5,6 +5,7 @@
 - Models: broken-line (linear and quadratic), saturation kinetics, logistic (3 and 4 parameters), Gompertz, Richards (4 and 5 parameters), Weibull, Gaussian, compartmental, Yang compartmental, RNB (models 1 and 2), Ørskov and McDonald, Ducatti (2 and 3 parameters), Nelson-Siegel, Nelson-Siegel-Svensson, Narushin-Takma, oscillatory, Huxley (2 and 3 parameters).
 - Added on the site (not in the workbook): linear, quadratic, cubic, two-slope broken-line, Michaelis-Menten, von Bertalanffy, Gompertz with 4 parameters, Wood, Wilmink, Dijkstra, bell curve, log-normal, double exponential, dual-pool logistic. Models can be filtered by purpose.
 - Calculator: y for a given x, x for a given y, maximum and minimum of the curve, x at 95% (or another percentage) of the response, each with its 95% interval. Confidence and prediction bands.
+- Rate by period: average change in y over each period, velocity and relative rate (velocity / y), with chart and table.
 - Final curve: any curve in the ranking, from best to worst, can be set as the final one, before or after the fit.
 - Statistical comparison of up to three curves: extra sum of squares F test for nested models, Williams and Kloot test otherwise, with Holm adjustment.
 - For each model: parameters, standard errors, 95% confidence intervals (Student's t), p-values, R2, adjusted R2, AICc, BIC, Qm and critical chi-square.

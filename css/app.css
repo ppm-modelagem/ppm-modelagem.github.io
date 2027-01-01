@@ -197,3 +197,6 @@ math { font-family: var(--math); } td math, th math { font-size: 1.15em; }
 /* phone: the name and "Como usar" on the first row, which scrolls away; the other buttons on the second, which stays */
 @media (max-width: 640px) { .bar { flex-wrap: wrap; gap: .4rem .75rem; top: -52px; } .brand { flex: 1 0 calc(100% - 10rem); } .tools { display: contents; } .howto { order: 1; margin-left: auto; height: 44px; } .langs { order: 2; margin-right: auto; } .tools .btn { order: 3; } #menu { top: 112px; top: calc(anchor(--save bottom) + 8px); } .tools .btn { anchor-name: --save; } }
 @media (max-width: 900px) { .brand p { display: none; } }
+#calc-rate { margin: 1.1rem 0 1.4rem; } #calc-rate[hidden] { display: none; } #calc-rate .rateplot { position: relative; max-width: 900px; } #calc-rate svg { display: block; width: 100%; height: auto; touch-action: pan-y; } #calc-rate figcaption { margin: .3rem 0 .7rem; max-width: 72ch; }
+@media print { #calc-rate { break-inside: avoid; } }
+@media (max-width: 640px) { #calc-tab .t { font-size: .8125rem; } #calc-tab .t :is(th, td) { padding-inline: .2rem; } }

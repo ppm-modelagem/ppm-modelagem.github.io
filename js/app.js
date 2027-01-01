@@ -7,13 +7,14 @@ import { generate } from '../engine/generate.js';
 import { TEXT, UI, LANGS, GROW } from './text.js';
 import { EXAMPLES } from './examples.js';
 import { mainChart, residChart, paperChart, esc } from './chart.js';
+import { RATE, ratePart, drawRate, rateSheet, ratePaper } from './rateview.js';
 import { growthPart, forcePart, drawGrowth, growthRows, paperGrowth, refs } from './growthview.js';
 import { mathml } from './mathml.js';
 import { number as parse, rewrite, pasted, cells } from './parse.js';
 
 const $ = s => document.querySelector(s), MAX = 1000, MIN = 5, KEY = 'ppm-data';
 const CMP = [{ color: '#d9601a', dash: '9 6' }, { color: '#12a07a', dash: '2 6' }];
-const S = { lang: 'pt', rows: [], x: '', y: '', sel: null, cmp: [], res: null, points: [], state: 'empty', done: 0, bad: 0, over: false, view: 'fit', force: 'growth', gen: null, out: [], use: 'all', final: null, all: [], band: { ci: false, pi: false }, calc: { x: '', y: '', part: '95', base: 'max' } };
+const S = { lang: 'pt', rows: [], x: '', y: '', sel: null, cmp: [], res: null, points: [], state: 'empty', done: 0, bad: 0, over: false, view: 'fit', force: 'growth', gen: null, out: [], use: 'all', final: null, all: [], band: { ci: false, pi: false }, calc: { x: '', y: '', part: '95', base: 'max', step: '' } };
 // S.final: the curve the person chose as the final one, before or after the fit; null: the best by AICc. S.sel is the one on the screen
 // S.points: the points of the fit; S.out: those left out of it, each [x, y, row]
 const t = () => UI[S.lang], li = () => LANGS.indexOf(S.lang), name = id => TEXT[id].n[li()];
@@ -211,9 +212,11 @@ function calcData() { // everything the view shows, as numbers; also used by the
 let calcMemo = [null, '', null]; const calcNow = () => { const r = get(S.sel), k = JSON.stringify(S.calc) + S.lang; if (calcMemo[0] !== r || calcMemo[1] !== k) calcMemo = [r, k, calcData()]; return calcMemo[2]; };
 const calcRefs = () => { const d = calcNow(), T = t().calc; return [...(d.reach?.at ?? []).map(q => ({ x: q.x, label: share(d.q) })), ...(d.top.edge ? [] : [{ x: d.top.x, label: T.mark }]), ...(d.low.edge ? [] : [{ x: d.low.x, label: T.marklow }])]; };
 const grid = (head, rows) => `<div class="scroll"><table class="t gt calc" role="table"><thead role="rowgroup"><tr role="row" style="--n:${head.length - 1}">${head.map((h, i) => `<th role="columnheader" scope="col"${i ? '' : ' class="l"'}>${h}</th>`).join('')}</tr></thead><tbody role="rowgroup">${rows.map(r => `<tr role="row" style="--n:${head.length - 1}">${r.map((v, i) => i ? `<td role="cell">${v}</td>` : `<th role="rowheader" scope="row" class="l">${v}</th>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const rateCtx = () => { const r = get(S.sel), c = context(S.points); return { m: BY_ID[r.id], r, lo: c.lo, hi: c.hi, step: S.calc.step, T: RATE[S.lang], X: axis('x'), Y: axis('y'), number, fmt, pct, num: tick, cellText }; };
 function calcPart() {
   const C = t().calc, X = esc(axis('x')), Y = esc(axis('y')), field = (k, label, more = '') => `<label class="field"><span>${label}</span><input id="calc-${k}" data-calc="${k}" value="${esc(S.calc[k])}" autocomplete="off"${more}></label>`;
   return `<div class="part"><h3>${C.ext}</h3><div id="calc-ext"></div></div>
+  ${ratePart(rateCtx())}
   <div class="part"><h3 id="calc-rh"></h3><div class="calc-in">${field('part', `${C.part} (%)`, ' inputmode="decimal" class="short"')}<label class="field"><span>${C.base}</span><select id="calc-base" data-calc="base">${['max', 'gain'].map(b => `<option value="${b}"${b === S.calc.base ? ' selected' : ''}>${C.bases[b]}</option>`).join('')}</select></label></div><div id="calc-reach" aria-live="polite"></div></div>
   <div class="part"><h3>${C.yx(X, Y)}</h3><div class="calc-in">${field('x', C.xs(X), ' aria-describedby="calc-many"')}</div><p class="small" id="calc-many">${C.many}</p><div id="calc-yx" aria-live="polite"></div></div>
   <div class="part"><h3>${C.xy(X, Y)}</h3><div class="calc-in">${field('y', C.ys(Y), ' aria-describedby="calc-many"')}</div><div id="calc-xy" aria-live="polite"></div></div>
@@ -226,6 +229,7 @@ function drawCalc() {
   put('reach', !d.reach ? `<p class="bad">${C.badpart}</p>` : `<p class="small">${C.level[S.calc.base](share(d.q), fmt(d.reach.y), fmt(d.reach.end), d.reach.plateau)}</p>` + (d.reach.at.length ? grid([X, Y, C.ci(X)], d.reach.at.map(q => [`<b>${fmt(q.x)}</b>${star(q)}`, fmt(q.y), span(q.x, q.se)])) + foot(d.reach.at.some(q => q.out), C.beyond) : `<p>${C.noreach}</p>`));
   put('yx', d.y.length ? grid([X, `${Y} (${C.est.toLowerCase()})`, C.mean, C.one], d.y.map(q => [fmt(q.x) + star(q), `<b>${fmt(q.y)}</b>`, span(q.y, q.mean), span(q.y, q.one)])) + foot(d.y.some(q => q.out), C.beyond) : '');
   put('xy', d.x.length ? grid([Y, X, C.ci(X)], d.x.flatMap(q => q.at.length ? q.at.map(z => [fmt(q.y), `<b>${fmt(z.x)}</b>${star(z)}`, span(z.x, z.se)]) : [[fmt(q.y), C.nox, '']])) + foot(d.x.some(q => q.at.some(z => z.out)), C.beyond) : '');
+  drawRate($('#result'), rateCtx());
 }
 function fitPart(r, x, l, num, tiny) {
   const T = t(), q = r.chi === null ? null : r.pred.every(v => v > 0) ? (r.qm <= r.chi ? 'yes' : 'no') : 'na';
@@ -255,9 +259,10 @@ const copy = s => navigator.clipboard.writeText(s).then(() => toast(t().copied),
 function save(blob, file) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 const growing = () => S.view === 'growth' && !!grow(get(S.sel)), file = () => `ppm-${S.sel}${growing() ? '-' + { pt: 'crescimento', en: 'growth', es: 'crecimiento' }[S.lang] : ''}`;
 const figure = () => growing() ? paperGrowth(growCtx()) : paperChart(chartData());
-function png() {
-  const img = new Image(), url = URL.createObjectURL(new Blob([figure()], { type: 'image/svg+xml' }));
-  img.onload = () => { const c = document.createElement('canvas'); c.width = 3200; c.height = Math.round(3200 * img.height / img.width); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); c.toBlob(b => save(b, `${file()}.png`)); };
+const png = () => savePng(figure(), `${file()}.png`);
+function savePng(svg, to) {
+  const img = new Image(), url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  img.onload = () => { const c = document.createElement('canvas'); c.width = 3200; c.height = Math.round(3200 * img.height / img.width); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); c.toBlob(b => save(b, to)); };
   img.src = url;
 }
 const versusRows = () => { const V = t().vs; return [[V.pair, V.test, V.stat, V.df1, V.df2, 'p', V.holm, V.daicc, V.gap(axis('y')), axis('x'), V.says], ...versusNow().map(q => [`${name(q.a)} × ${name(q.b)}`, q.p === null ? null : V.kinds[q.kind], q.p === null ? null : Math.abs(q.stat), q.df?.[0], q.df?.[1], q.p, q.holm, q.daicc === null ? null : Math.abs(q.daicc), q.gap.d, q.gap.x, versusSays(q).replace(/<[^>]+>/g, '')])]; };
@@ -276,6 +281,7 @@ async function xlsx() {
   if (d.reach) { block([C.reach(share(d.q), X), X, Y, ...ci(C.ci(X))], d.reach.at.map(q => [C.bases[S.calc.base], q.x, q.y, ...lim(q.x, q.se), q.out ? C.beyond : null])); }
   if (d.y.length) block([C.yx(X, Y), X, Y, ...ci(C.mean), ...ci(C.one)], d.y.map(q => ['', q.x, q.y, ...lim(q.y, q.mean), ...lim(q.y, q.one), q.out ? C.beyond : null]));
   if (d.x.length) block([C.xy(X, Y), Y, X, ...ci(C.ci(X))], d.x.flatMap(q => q.at.length ? q.at.map(z => ['', q.y, z.x, ...lim(z.x, z.se), z.out ? C.beyond : null]) : [['', q.y, null, null, null, C.nox]]));
+  const rate = rateSheet(rateCtx()); if (rate) block(...rate);
   calc.push([C.note]);
   const sheets = [
     { name: N.data, rows: [[X, Y, `${T.pred} (${name(r.id)})`, T.res, T.state], ...S.points.map((p, i) => [p[0], p[1], r.pred[i], p[1] - r.pred[i], T.isin]), ...S.out.map(p => [p[0], p[1], null, null, T.isout])] },
@@ -389,6 +395,7 @@ $('#result').addEventListener('click', e => {
   if (e.target.dataset.final !== undefined) { setFinal(e.target.dataset.final); return $('#final').focus({ preventScroll: true }); }
   if (e.target.dataset.use) return setUse(e.target.dataset.use);
   if (e.target.dataset.off !== undefined) return toggle(+e.target.dataset.off);
+  if (e.target.id === 'rate-png') return savePng(ratePaper(rateCtx()), `ppm-${S.sel}-${RATE[S.lang].file}.png`);
   if (e.target.id === 'latex') return copy(TEXT[S.sel].tex.replace(/\\cases\{(.*?)\}\{(x<R)\}\{(.*?)\}\{x≥R\}/, '\\begin{cases}$1 & x<R\\\\ $3 & x\\ge R\\end{cases}').replace(/β/g, '\\beta').replace(/λ/g, '\\lambda '));
   const { view, force } = e.target.dataset;
   if (view) { if (view !== S.view) { S.view = view; menu(); drawChart(); showDetail(); $(`[data-view=${view}]`).focus({ preventScroll: true }); } return; }

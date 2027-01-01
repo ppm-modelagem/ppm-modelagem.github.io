@@ -1,5 +1,6 @@
 // Values read from a fitted curve, each with its 95% interval (delta method: the covariance of the parameters carried to the value).
 import { slopes } from './fit.js';
+import { motion } from './growth.js';
 const { abs, max, min, hypot, sqrt } = Math;
 
 // Standard error of a quantity whose derivatives with respect to the parameters are g.
@@ -66,3 +67,14 @@ export function reach(m, r, c, part, base) {
   const level = base === 'gain' ? p => y0(p) + part * (end(p) - y0(p)) : p => part * end(p), y = level(r.p);
   return { y, end: end(r.p), plateau: end === flat, down, at: crossings(x => m.f(x, r.p) - y, c.lo, c.hi + REACH * c.L, 6000).map(x => meet(m, r, c, x, level)) };
 }
+
+// Change by period: the curve every `step`, at round values of x, with the change since the row before, its mean per unit of x and the velocity at the point.
+export const ROWS = 200;
+export function schedule(m, p, lo, hi, step) {
+  const k = Math.floor(lo / step + 1e-9), n = min(ROWS, max(0, Math.floor(hi / step + 1e-9) - k)), xs = [lo, ...Array.from({ length: n }, (_, i) => +((k + 1 + i) * step).toPrecision(12))]; if (n < ROWS && hi - xs.at(-1) > 1e-9 * (hi - lo)) xs.push(hi);
+  const v = speed(m, p, lo, hi); return xs.map((x, i) => { const y = m.f(x, p), gain = i ? y - m.f(xs[i - 1], p) : null, q = v(x); return { x, y, gain, mean: i ? gain / (x - xs[i - 1]) : null, v: q, rgr: q / y }; });
+}
+// Velocity of the curve: as in the growth analysis, or, for two pieces joined at R, by a step too short to mix them.
+export function speed(m, p, lo, hi) { if (!m.knot) { const at = motion(m, p, lo, hi); return x => at(x).v; } const h = 1e-6 * (hi - lo); return x => (m.f(x + h, p) - m.f(x - h, p)) / (2 * h); }
+// About ten rows, by a round number.
+export function stepFor(L) { const raw = L / 10, k = 10 ** Math.floor(Math.log10(raw)); return +([1, 2, 5, 10].find(s => s * k >= raw * .999) * k).toPrecision(6); }
