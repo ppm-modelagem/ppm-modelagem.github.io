@@ -200,3 +200,13 @@ math { font-family: var(--math); } td math, th math { font-size: 1.15em; }
 #calc-rate { margin: 1.1rem 0 1.4rem; } #calc-rate[hidden] { display: none; } #calc-rate .rateplot { position: relative; max-width: 900px; } #calc-rate svg { display: block; width: 100%; height: auto; touch-action: pan-y; } #calc-rate figcaption { margin: .3rem 0 .7rem; max-width: 72ch; }
 @media print { #calc-rate { break-inside: avoid; } }
 @media (max-width: 640px) { #calc-tab .t { font-size: .8125rem; } #calc-tab .t :is(th, td) { padding-inline: .2rem; } }
+/* projection and check of the data */
+.check { flex: none; max-height: 30vh; overflow-y: auto; font-size: var(--t1); color: var(--ink-2); scrollbar-width: thin; } .check:empty { display: none; } .check h3 { font-size: var(--t1); color: var(--warn); } .check ul { list-style: none; display: grid; gap: .5rem; margin: .3rem 0 0; padding: 0; } .check li { padding: .55rem .7rem; border-radius: 6px; background: var(--warn-bg); color: var(--ink); overflow-wrap: anywhere; } .check .link { padding: .15rem 0; margin-right: .8rem; text-align: left; font-size: var(--t1); } .check li > span { display: block; }
+.chip { display: inline-block; padding: .12rem .55rem; border-radius: 5px; color: var(--ink); font-size: var(--t1); font-weight: 600; white-space: nowrap; } .chip.ahead { background: #cfe9d6; } .chip.near { background: #fdeebf; } .chip.late { background: #f6cfcb; }
+.verdict { margin: .9rem 0; max-width: 72ch; } .verdict .chip { margin-right: .4rem; } .calc-in small { font-weight: 400; color: var(--ink-2); } .calc-in.proj-in { align-items: end; } .calc-in.proj-in .field { flex: 0 1 15rem; max-width: 15rem; } #proj-hint:empty { display: none; } #proj-out > .stats { margin-top: .9rem; } #proj-out .warn + .warn { margin-top: .5rem; }
+.c-band.pj { fill: #dcebd9; } .c-ahead { fill: none; stroke: var(--pen); stroke-width: 3; stroke-dasharray: 9 7; stroke-linecap: butt; } .c-goal { font: 600 13px var(--sans); }
+@media (max-width: 899px) { .check { max-height: none; } .check .link { min-height: 36px; } }
+@media (max-width: 480px) { .seg.main { display: flex; flex-wrap: nowrap; } .seg.main button { flex: 1; padding: 0 .3rem; } }
+@media print { .check { display: none; } .chip { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+.chip.above, .chip.below { background: #e3e8ee; } @media (max-width: 640px) { #proj-more .t { font-size: .8125rem; } #proj-more .t :is(th, td) { padding-inline: .2rem; } }
+.bands[hidden] { display: none; } .data > :is(.btn, .field, .count, .gen, .hint) { flex: none; } @media (max-width: 359px) { #proj-more .t { font-size: .75rem; } #proj-more .t :is(th, td) { padding-inline: .1rem; } }

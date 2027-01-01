@@ -1,20 +1,24 @@
 import { BY_ID, MODELS, USES } from '../engine/models.js';
 import { rank, context } from '../engine/fit.js';
-import { valueAt, extreme, whereIs, reach } from '../engine/calc.js';
+import { valueAt, extreme, whereIs, reach, schedule, speed, stepFor } from '../engine/calc.js';
+import { projector, goal, sound, bigger } from '../engine/project.js';
+import { slips, suspects, gaps, dates, serials, dateOf } from '../engine/check.js';
+import { PROJ, CHECK, projPart, drawProj, projSheet } from './projview.js';
 import { growth } from '../engine/growth.js';
 import { pairs } from '../engine/versus.js';
 import { generate } from '../engine/generate.js';
 import { TEXT, UI, LANGS, GROW } from './text.js';
 import { EXAMPLES } from './examples.js';
 import { mainChart, residChart, paperChart, esc } from './chart.js';
-import { RATE, ratePart, drawRate, rateSheet, ratePaper } from './rateview.js';
+import { RATE, ratePart, drawRate, rateSheet, ratePaper, within, several } from './rateview.js';
 import { growthPart, forcePart, drawGrowth, growthRows, paperGrowth, refs } from './growthview.js';
 import { mathml } from './mathml.js';
 import { number as parse, rewrite, pasted, cells } from './parse.js';
 
 const $ = s => document.querySelector(s), MAX = 1000, MIN = 5, KEY = 'ppm-data';
 const CMP = [{ color: '#d9601a', dash: '9 6' }, { color: '#12a07a', dash: '2 6' }];
-const S = { lang: 'pt', rows: [], x: '', y: '', sel: null, cmp: [], res: null, points: [], state: 'empty', done: 0, bad: 0, over: false, view: 'fit', force: 'growth', gen: null, out: [], use: 'all', final: null, all: [], band: { ci: false, pi: false }, calc: { x: '', y: '', part: '95', base: 'max', step: '' } };
+const S = { lang: 'pt', rows: [], x: '', y: '', sel: null, cmp: [], res: null, points: [], state: 'empty', done: 0, bad: 0, over: false, view: 'fit', force: 'growth', gen: null, out: [], use: 'all', final: null, all: [], band: { ci: false, pi: false }, calc: { x: '', y: '', part: '95', base: 'max', step: '' }, day0: null, proj: { at: '', aim: '' }, fitted: null };
+// S.day0: the date of x = 0, as Excel counts it, when the dates were converted; S.proj: the target point and the goal typed; S.fitted: the points S.all was fitted to
 // S.final: the curve the person chose as the final one, before or after the fit; null: the best by AICc. S.sel is the one on the screen
 // S.points: the points of the fit; S.out: those left out of it, each [x, y, row]
 const t = () => UI[S.lang], li = () => LANGS.indexOf(S.lang), name = id => TEXT[id].n[li()];
@@ -45,8 +49,33 @@ function read() {
   for (const [i, r] of S.rows.entries()) { const [a, b] = r.map(number); if (Number.isFinite(a) && Number.isFinite(b)) (r.off ? S.out : S.points).push([a, b, i]); else if (r.some(c => c.trim())) S.bad++; }
 }
 function count() {
-  $('#count').innerHTML = `<b>${t().count(S.points.length)}</b>${S.bad ? ' ' + t().badcells(S.bad) : ''}${S.over ? ' ' + t().over : ''}${S.out.length ? ` ${t().outn(S.out.length)} <button type="button" class="link" id="keepall">${t().all}</button>` : ''}`;
+  $('#count').innerHTML = `<b>${t().count(S.points.length)}</b>${S.bad ? ' ' + t().badcells(S.bad) : ''}${S.over ? ' ' + t().over : ''}${S.out.length ? ` ${t().outn(S.out.length)} <button type="button" class="link" id="keepall">${t().all}</button>` : ''}`; drawCheck();
 }
+// What the check of the data found (engine/check.js). Nothing is changed here. The points far from the curve only when the fit belongs to the points on the page.
+let found = [];
+function inspect() {
+  const C = CHECK[S.lang], X = S.rows.map(r => r[0].trim()).filter(Boolean), out = [], when = v => new Intl.DateTimeFormat(locale(), { timeZone: 'UTC' }).format(dateOf(v)), nums = X.map(number), told = new Set(), times = f => tick(f >= 1 ? f : Math.round(1 / f)), P = S.points;
+  if (X.length > 2 && dates(X, en())) out.push({ text: C.dates, days: true }); else if (serials(nums)) out.push({ text: C.serials(when(Math.min(...nums)), when(Math.max(...nums))), days: true });
+  for (const q of slips(P)) { const i = P[q.i][2]; told.add(i); out.push({ text: C.slip(C.line(i + 1), esc(S.rows[i][1].trim()), times(q.by), q.by > 1), row: i }); }
+  // not while a value looks 10 or 1000 times too large: it bends the curve, and good points would seem wrong
+  if (!told.size && S.state === 'ok' && S.fitted === P) for (const q of suspects(rank(S.all).ranked, P)) { const i = P[q.i][2]; if (!told.has(i)) out.push({ text: C.stray(C.line(i + 1), esc(S.rows[i][1].trim()), fmt(Math.abs(q.e), 3), q.e > 0), row: i }); }
+  for (const g of gaps([...P, ...S.out])) out.push({ text: C.gap(esc(axis('x')), fmt(g.a), fmt(g.b)) });
+  return out;
+}
+const FEW = 6;
+function drawCheck() {
+  found = S.rows.filter(r => r[0].trim()).length > 2 ? inspect() : []; const C = CHECK[S.lang];
+  $('#check').innerHTML = found.length ? `<h3>${C.h}</h3><ul>${found.slice(0, FEW).map(q => `<li>${q.text}${q.days ? ` <button type="button" class="link" data-days="1">${C.days}</button>` : ''}${q.row === undefined ? '' : ` <span><button type="button" class="link" data-see="${q.row}">${C.see}</button> <button type="button" class="link" data-out="${q.row}">${C.out}</button></span>`}</li>`).join('')}</ul>${found.length > FEW ? `<p>${C.more(found.length - FEW)}</p>` : ''}` : S.state === 'ok' && S.fitted === S.points ? `<p>${C.ok}</p>` : '';
+}
+const day = x => new Intl.DateTimeFormat(locale(), { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' }).format(dateOf(S.day0 + x));
+const snap = () => [S.rows.map(r => Object.assign(r.slice(), { off: r.off })), S.x, S.y, S.gen, extras()];
+function toDays() { // the dates of x become days since the first one; the date itself is kept, for the projection
+  const I = S.rows.flatMap((r, i) => r[0].trim() ? [i] : []), X = I.map(i => S.rows[i][0]), D = dates(X, en()) ?? X.map(number); if (!D.every(Number.isFinite)) return;
+  const old = snap(), first = Math.min(...D), C = CHECK[S.lang]; I.forEach((i, k) => { S.rows[i][0] = cellText(+(D[k] - first).toFixed(6)); }); S.day0 = Math.floor(first);
+  if (/^(x|data|datas|date|dates|fecha|fechas|dia|day|d[ií]a)?$/i.test(S.x.trim())) { S.x = C.dayname; $('#xname').value = S.x; names(); } S.sel = null; S.cmp = []; S.proj.at = ''; drawRows(); changed(0); undo = old; toast(C.converted(day(0)), 5000);
+}
+const extras = () => { const e = { ...(S.day0 !== null && { o: S.day0 }), ...(S.proj.at && { a: S.proj.at }), ...(S.proj.aim && { m: S.proj.aim }) }; return Object.keys(e).length ? e : undefined; };
+function restore(e) { const text = v => typeof v === 'string' ? v.slice(0, 16) : ''; S.day0 = Number.isFinite(e?.o) ? e.o : null; S.proj = { at: text(e?.a), aim: text(e?.m) }; }
 // leaves a point out of the fit, or brings it back; the data stay in the table
 function toggle(i, off = !S.rows[i].off) {
   if (!S.rows[i].some(c => c.trim())) return; S.rows[i].off = off; undo = null;
@@ -55,11 +84,12 @@ function toggle(i, off = !S.rows[i].off) {
 const kept = () => { const rows = S.rows.filter(r => r.some(c => c.trim())); return { rows, o: rows.flatMap((r, i) => r.off ? [i] : []) }; };
 let timer, source = null;
 function changed(delay = 200) {
-  read(); count(); clearTimeout(timer);
-  try { localStorage.setItem(KEY, JSON.stringify({ l: S.lang, x: S.x, y: S.y, g: S.gen, u: S.use, f: S.final ?? undefined, ...kept() })); } catch { /* private mode: the data stay on the page only */ }
+  read(); count(); clearTimeout(timer); keep();
   timer = setTimeout(run, delay);
 }
-function load(rows, x = '', y = '', g = null) {
+function keep() { try { localStorage.setItem(KEY, JSON.stringify({ l: S.lang, x: S.x, y: S.y, g: S.gen, u: S.use, f: S.final ?? undefined, e: extras(), ...kept() })); } catch { /* private mode: the data stay on the page only */ } }
+function load(rows, x = '', y = '', g = null, more = undefined) {
+  restore(more);
   S.gen = TEXT[g] ? g : null; source = null; $('#ungen').hidden = true;
   S.over = rows.length > MAX; S.rows = rows.slice(0, MAX).map(r => Object.assign([String(r[0] ?? ''), String(r[1] ?? '')], { off: !!r.off })); S.x = x; S.y = y; S.sel = null; S.cmp = [];
   $('#xname').value = x; $('#yname').value = y; names(); drawRows(); changed(0);
@@ -87,7 +117,7 @@ function run() {
     results[data.i] = data.r; next(w);
     if (--left) { S.done = 1 - left / MODELS.length; const m = $('.meter i'); if (m) m.style.transform = `scaleX(${S.done})`; return; }
     fitting = false;
-    S.all = results; choose(); render(true);
+    S.all = results; S.fitted = P; choose(); render(true);
   };
   for (const w of crew) { w.onerror = fail; w.onmessage = e => got(w, e.data); next(w); }
 }
@@ -136,17 +166,66 @@ function growCtx() {
 const bands = r => !r.root ? [] : ['pi', 'ci'].filter(k => S.band[k]).map(k => { const m = BY_ID[r.id], seen = new Map(), at = x => { if (!seen.has(x)) { const v = valueAt(m, r, x), w = k === 'ci' ? v.mean : v.one; seen.set(x, w === null ? [NaN, NaN] : [v.y - w, v.y + w]); } return seen.get(x); }; return { kind: k, name: t()[k + '95'], lo: x => at(x)[0], hi: x => at(x)[1] }; });
 const chartBox = () => { const w = $('.plot')?.clientWidth || 760, W = Math.max(340, Math.min(1000, w)); return { W, H: Math.round(Math.max(300, Math.min(560, W * .64))) }; };
 const chartData = () => {
-  const r = get(S.sel);
+  const r = get(S.sel); if (S.view === 'proj') return projData(r);
   return { points: S.points, main: curve(r), name: name(r.id), cmp: S.cmp.map((id, i) => ({ f: curve(get(id)), name: name(id), ...CMP[i] })), xName: axis('x'), yName: axis('y'), num: tick,
     out: S.out, bands: bands(r),
     refs: S.view === 'calc' ? calcRefs(r) : BY_ID[r.id].knot ? [{ x: r.p[BY_ID[r.id].knot], label: `${TEXT.bl.p[2][1 + li()]}: ${fmt(r.p[BY_ID[r.id].knot]).replace(/<\/?sup>/g, '')}` }] : S.view === 'growth' ? refs(grow(r)) : [] };
 };
+// The projection of the selected curve. The trial with the last points hidden runs in a worker of its own, once for each set of points, when the view is opened.
+const trials = new WeakMap(), TO = .25, FAR = 2; let prober = null, probing = null; // trials: the result, or null when there are too few points
+function probe() {
+  const P = S.points; if (trials.has(P) || probing === P) return; prober?.terminate(); probing = P; prober = new Worker(new URL('../engine/trial.js', import.meta.url), { type: 'module' });
+  const end = test => { trials.set(P, test ?? null); prober?.terminate(); prober = probing = null; if (P === S.points && S.state === 'ok' && S.view === 'proj') { drawChart(); drawProj($('.detail'), projCtx()); } };
+  prober.onmessage = ({ data }) => end(data.test); prober.onerror = () => end(null); prober.postMessage({ points: P.map(p => [p[0], p[1]]) });
+}
+const ux = () => several(within(S.x)), uy = () => within(S.y), showX = x => (ux() ? `${fmt(x)} ${esc(ux())}` : `${esc(axis('x'))} = ${fmt(x)}`) + (S.day0 === null ? '' : ` (${day(x)})`); // "20 dias", or "x = 20" without a unit
+// "7.800" typed in Portuguese or Spanish: a thousand mark when 7800 is of the size of the data and 7.8 is not. L: the values of the data.
+function sized(s, L) {
+  const v = number(s); if (en() || !/^[+-]?[1-9]\d{0,2}(\.\d{3})+$/.test(s.trim())) return v; const big = Number(s.trim().replace(/\./g, ''));
+  return bigger(v, big, L) ? big : v;
+}
+let last = {};
+function projection() {
+  const r = get(S.sel), P = S.points, test = trials.get(P), { at: typed, aim: wish } = S.proj, key = [S.lang, typed, wish, S.day0, S.x].join('|'); if (last.r === r && last.P === P && last.test === test && last.key === key && last.all === S.all) return last.v;
+  const T = PROJ[S.lang], m = BY_ID[r.id], c = context(P), end = c.hi, nice = stepFor(c.L) >= 2 ? 1 : stepFor(c.L) / 10, usual = +(Math.ceil((end + TO * c.L) / nice - 1e-9) * nice).toPrecision(10), when = typed.trim() && S.day0 !== null ? dates([typed], en()) : null;
+  const own = !!typed.trim(), at = !own ? usual : when ? when[0] - S.day0 : sized(typed, P.map(p => p[0])), bad = Number.isNaN(at) ? T.nan : at <= end ? T.early(showX(end)) : at > end + FAR * c.L * 1.000001 ? T.far(showX(end + FAR * c.L)) : '', v = { usual, own, bad, end, test, ready: test !== undefined };
+  if (!bad) {
+    const L = rank(S.all).ranked, good = sound(L, P), go = projector(r, L, P, test, end), aim = wish.trim() ? sized(wish, P.map(p => p[1])) : null, R = reach(m, r, c, .95, 'max'), Q = P.slice().sort((a, b) => a[0] - b[0]), now = L.find(q => q.id === r.id), fits = good.some(q => q.id === r.id || q.place === now.place);
+    const V = speed(m, r.p, c.lo, c.hi), fast = Math.max(...Array.from({ length: 401 }, (_, i) => Math.abs(V(c.lo + c.L * i / 400))).filter(Number.isFinite));
+    Object.assign(v, { at, go, now: go(at), aim, badaim: Number.isNaN(aim), goal: aim === null || Number.isNaN(aim) ? null : goal(r, go, Q, c, end, aim, at), level: R.plateau ? R.end : null, growing: Math.abs(V(end)) > .5 * fast, long: at - end > c.L, rows: schedule(m, r.p, end, at, stepFor((at - end) * 1.6)).map(q => go(q.x)),
+      loose: !fits, better: fits ? null : good.find(q => S.res.ranked.some(z => z.id === q.id))?.id ?? null, others: good.filter(q => q.id !== r.id && q.place !== now.place && q.aicc - L[0].aicc <= 4) });
+  }
+  last = { r, P, test, key, all: S.all, v }; return v;
+}
+const plain = v => fmt(v).replace(/ × 10<sup>(.*?)<\/sup>/, 'e$1');
+const projCtx = () => ({ T: PROJ[S.lang], X: axis('x'), Y: axis('y'), form: S.proj, p: projection(), fmt, pct, show: showX, name, id: S.sel, ux: ux(), uy: uy(), dated: S.day0 !== null, day });
+function projData(r) {
+  const T = PROJ[S.lang], p = projection(), base = { points: S.points, out: S.out, bands: [], refs: [], main: curve(r), name: name(r.id), cmp: [], good: [], xName: axis('x'), yName: axis('y'), num: tick }; if (p.bad) return base;
+  const q = p.now, w = p.ready && q.w !== null ? q.w : 0, ys = S.points.map(z => z[1]), a = Math.min(...ys), b = Math.max(...ys), most = .5 * (b - a), seen = new Map(), at = x => { if (!seen.has(x)) { const z = p.go(x); seen.set(x, [z.from, z.to]); } return seen.get(x); };
+  return { ...base, end: p.end, to: p.at, dot: [p.at, q.y], goal: p.goal ? { y: p.aim, label: `${T.goal}: ${plain(p.aim)}` } : null, refs: [{ x: p.at, label: S.day0 === null ? tick(+p.at.toPrecision(6)) : day(p.at) }],
+    frame: [[p.at, q.y], [p.at, Math.max(w ? q.from : q.y, Math.min(a, q.y) - most)], [p.at, Math.min(q.y + w, Math.max(b, q.y) + most)], ...(p.goal && Math.abs(p.aim - (a + b) / 2) < 2 * (b - a) ? [[p.end, p.aim]] : [])],
+    bands: w ? [{ kind: 'pj', name: T.range, lo: x => x < p.end || x > p.at ? NaN : at(x)[0], hi: x => x < p.end || x > p.at ? NaN : at(x)[1] }] : [], good: p.others.map(z => ({ id: z.id, f: curve(z) })), line: T.line };
+}
+function projKey(c) {
+  const T = PROJ[S.lang], key = (d, n) => `<li><svg viewBox="0 0 28 10" aria-hidden="true">${d}</svg>${esc(n)}</li>`, line = (c, w, d = '') => `<path d="M2 5h24" fill="none" stroke="${c}" stroke-width="${w}" stroke-dasharray="${d}"/>`; if (c.to === undefined) return legend(c);
+  return key(line('var(--pen)', 4), c.name) + key(line('var(--pen)', 3, '6 4'), T.line) + (c.bands.length ? key('<path class="c-band pj" d="M0 0h28v10H0z"/>', T.range) : '') + (c.good.length ? key(line('var(--faint)', 1.5), T.good) : '');
+}
+function hoverProj(s, m) { // at any x: the curve within the data, and the projection with its range after them
+  const svg = $('.plot svg'), tip = $('.tip'), cross = svg.querySelector('.cross'), [, , W, H] = svg.getAttribute('viewBox').split(' ').map(Number), p = projection(), f = curve(get(S.sel)), lo = Math.min(...S.points.map(q => q[0])); if (p.bad) return;
+  svg.onpointerleave = () => { tip.classList.remove('on'); cross.innerHTML = ''; };
+  svg.onpointerdown = svg.onpointermove = e => {
+    const b = svg.getBoundingClientRect(), k = b.width / W, x = Math.max(lo, Math.min(p.at, s.x0 + ((e.clientX - b.left) / k - m.l) / (W - m.l - m.r) * (s.x1 - s.x0))), q = x > p.end ? p.go(x) : { y: f(x), w: null }, X = s.sx(x), Y = s.sy(q.y); if (!Number.isFinite(q.y)) return svg.onpointerleave();
+    cross.innerHTML = `<line class="c-cross" x1="${X}" x2="${X}" y1="${m.t}" y2="${H - m.b}"/><circle cx="${X}" cy="${Y}" r="5" fill="#fff" stroke="var(--pen)" stroke-width="2.5"/>`;
+    tip.innerHTML = `${showX(x)}<br>${esc(axis('y'))}: <b>${fmt(q.y)}</b>${p.ready && q.w !== null ? `<br>${PROJ[S.lang].range}: <b>${fmt(q.from)} ; ${fmt(q.to)}</b>` : ''}`; tip.classList.add('on');
+    const w = tip.offsetWidth, h = tip.offsetHeight; tip.style.transform = `translate(${Math.max(0, X * k + 14 + w > b.width ? X * k - 14 - w : X * k + 14)}px, ${Math.max(0, Math.min(Y * k - h / 2, b.height - h))}px)`;
+  };
+}
 function drawChart(first) {
-  const r = get(S.sel), c = chartData(), out = mainChart({ ...c, ...chartBox(), others: S.res.ranked.filter(q => q.id !== S.sel && !S.cmp.includes(q.id)).map(q => ({ id: q.id, f: curve(q) })), label: t().chart(name(r.id)) });
+  const r = get(S.sel), c = chartData(), out = mainChart({ ...c, ...chartBox(), others: c.good ?? S.res.ranked.filter(q => q.id !== S.sel && !S.cmp.includes(q.id)).map(q => ({ id: q.id, f: curve(q) })), label: (c.good ? PROJ[S.lang] : t()).chart(name(r.id)) });
   $('.plot').innerHTML = out.svg + '<div class="tip"></div>'; $('.plot').classList.toggle('draw', !!first);
-  $('.legend').innerHTML = legend(c, true); $('.bands').innerHTML = ['ci', 'pi'].map(k => `<label><input type="checkbox" data-band="${k}"${S.band[k] ? ' checked' : ''}${r.root ? '' : ' disabled'}><svg viewBox="0 0 28 12" aria-hidden="true"><rect class="c-band ${k}" x="1" y="1" width="26" height="10"/>${k === 'pi' ? '<path class="c-edge" d="M1 1h26M1 11h26"/>' : ''}</svg>${t()[k + '95']}</label>`).join('') + (r.root ? S.band.ci || S.band.pi ? `<p class="small">${t().bandd}</p>` : '' : `<p class="small">${t().noband}</p>`);
+  $('.legend').innerHTML = c.good ? projKey(c) : legend(c, true); $('.bands').hidden = !!c.good; $('.bands').innerHTML = ['ci', 'pi'].map(k => `<label><input type="checkbox" data-band="${k}"${S.band[k] ? ' checked' : ''}${r.root ? '' : ' disabled'}><svg viewBox="0 0 28 12" aria-hidden="true"><rect class="c-band ${k}" x="1" y="1" width="26" height="10"/>${k === 'pi' ? '<path class="c-edge" d="M1 1h26M1 11h26"/>' : ''}</svg>${t()[k + '95']}</label>`).join('') + (r.root ? S.band.ci || S.band.pi ? `<p class="small">${t().bandd}</p>` : '' : `<p class="small">${t().noband}</p>`);
   $('.now').innerHTML = S.sel === finalId() ? '' : `${t().fin.now(name(r.id))} <button type="button" class="btn ghost" data-final="${r.id}">${t().fin.set}</button>`; drawVersus();
-  hover(out.s, out.m, r);
+  c.good ? hoverProj(out.s, out.m) : hover(out.s, out.m, r);
 }
 /* statistical comparison of the curves on the chart: the selected one and those ticked in Compare (engine/versus.js) */
 let versusMemo = ['', null];
@@ -168,7 +247,7 @@ function legend(c, others) {
   return key('stroke="var(--pen)" stroke-width="5"', c.name) + c.cmp.map(q => key(`stroke="${q.color}" stroke-width="2.5" stroke-dasharray="${q.dash}"`, q.name)).join('') + (others ? key('stroke="var(--faint)" stroke-width="1.5"', t().others) + (S.out.length ? `<li><svg viewBox="0 0 28 12" aria-hidden="true"><circle class="c-out" cx="14" cy="6" r="5"/></svg>${t().isout}</li>` : '') : '');
 }
 function drawDetail() {
-  if (S.view === 'fit') return drawResid(); if (S.view === 'calc') return drawCalc();
+  if (S.view === 'fit') return drawResid(); if (S.view === 'calc') return drawCalc(); if (S.view === 'proj') { drawProj($('.detail'), projCtx()); return probe(); }
   const c = growCtx(), l = $('.detail .legend'); if (l) l.innerHTML = legend(chartData()); drawGrowth($('.detail'), c);
 }
 function showDetail() { $('.detail').innerHTML = detail(); drawDetail(); }
@@ -200,8 +279,8 @@ function detail() {
   const T = t(), r = get(S.sel), x = TEXT[r.id], l = li(), num = (v, d) => `<td>${fmt(v, d)}</td>`, tiny = 1e-6 * Math.max(...S.points.map(p => Math.abs(p[1]))); // below this a residual is rounding, shown as 0
   return `<h2>${name(r.id)}</h2><p>${x.d[l]}${r.twins.length ? ' ' + T.twin(r.twins.map(name).join(', ')) : ''}</p>${r.flags.map(f => `<p class="warn">${T.flag[f]}</p>`).join('')}
   <div class="eq"><div class="scroll">${mathml(x.tex, true)}</div><button type="button" class="btn ghost" id="latex">${T.latex}</button></div>
-  <div class="seg main" role="group" aria-label="${GROW[S.lang].view}">${['fit', 'calc', 'growth'].map(v => `<button type="button" data-view="${v}" aria-pressed="${v === S.view}">${v === 'calc' ? T.calc.tab : GROW[S.lang][v]}</button>`).join('')}</div>
-  ${S.view === 'growth' ? growthPart(growCtx()) : S.view === 'calc' ? calcPart() : fitPart(r, x, l, num, tiny)}`;
+  <div class="seg main" role="group" aria-label="${GROW[S.lang].view}">${['fit', 'calc', 'proj', 'growth'].map(v => `<button type="button" data-view="${v}" aria-pressed="${v === S.view}">${v === 'calc' ? T.calc.tab : v === 'proj' ? PROJ[S.lang].tab : GROW[S.lang][v]}</button>`).join('')}</div>
+  ${S.view === 'growth' ? growthPart(growCtx()) : S.view === 'calc' ? calcPart() : S.view === 'proj' ? projPart(projCtx()) : fitPart(r, x, l, num, tiny)}`;
 }
 /* "Calculate": values read from the selected curve, with their intervals (engine/calc.js) */
 const span = (v, w) => w === null ? '' : `${fmt(v - w)} ; ${fmt(v + w)}`, share = v => fixed(v, Number.isInteger(v) ? 0 : 1) + (S.lang === 'es' ? '\u00a0%' : '%'), list = s => s.split(/[;\s]+/).map(v => v.replace(/,$/, '')).filter(Boolean).map(number).filter(Number.isFinite).slice(0, 50);
@@ -243,7 +322,7 @@ function render(first) {
   const el = $('#result'), T = t(); el.classList.remove('busy'); drawFinal(); $('#gen').disabled = !(source ?? S).res; $('#dl').disabled = S.state !== 'ok' && !(S.state === 'busy' && S.res);
   const say = (h, p) => { el.innerHTML = `<div class="blank"><h1>${h}</h1><p>${p}</p></div>`; };
   if (S.res && S.state !== 'fail' && S.state !== 'none') {
-    el.innerHTML = `${headline()}<div class="top"><figure><div class="now"></div><div class="plot"></div><ul class="legend"></ul><div class="bands"></div></figure><div class="ranking">${rankTable()}</div><section class="versus" hidden></section><section class="detail">${detail()}</section></div>`; drawChart(first); drawDetail();
+    el.innerHTML = `${headline()}<div class="top"><figure><div class="now"></div><div class="plot"></div><ul class="legend"></ul><div class="bands"></div></figure><div class="ranking">${rankTable()}</div><section class="versus" hidden></section><section class="detail">${detail()}</section></div>`; drawChart(first); drawDetail(); drawCheck();
     const L = $('.ranking'), at = L.querySelector('[aria-selected=true]'); if (at && L.scrollHeight > L.clientHeight && at.offsetTop + at.offsetHeight > L.clientHeight) L.scrollTop = at.offsetTop - L.clientHeight / 2; // a curve far down the list stays in sight
   } else if (S.state === 'busy') el.innerHTML = `<div aria-busy="true"><h1>${T.working}</h1><div class="meter"><i style="transform:scaleX(0)"></i></div><div class="top skel"><i style="height:420px"></i><i style="height:420px"></i></div></div>`;
   else if (S.state === 'none') say(T.usen, `${T.usend}</p><p><button type="button" class="btn" data-use="all">${T.showall}</button>`); else if (S.state === 'few') say(T.few, T.fewd(S.points.length)); else if (S.state === 'flat') say(T.flat, T.flatd); else if (S.state === 'fail') say(T.fail, T.faild); else say(T.empty, T.emptyd);
@@ -257,7 +336,7 @@ function pick(id) { // keeps the page where it is and the focus on the chosen ro
 const toast = (m, ms = 2600) => { const e = $('#toast'); e.textContent = m; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); };
 const copy = s => navigator.clipboard.writeText(s).then(() => toast(t().copied), () => toast(t().nocopy));
 function save(blob, file) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
-const growing = () => S.view === 'growth' && !!grow(get(S.sel)), file = () => `ppm-${S.sel}${growing() ? '-' + { pt: 'crescimento', en: 'growth', es: 'crecimiento' }[S.lang] : ''}`;
+const growing = () => S.view === 'growth' && !!grow(get(S.sel)), file = () => `ppm-${S.sel}${growing() ? '-' + { pt: 'crescimento', en: 'growth', es: 'crecimiento' }[S.lang] : S.view === 'proj' ? '-' + { pt: 'projecao', en: 'projection', es: 'proyeccion' }[S.lang] : ''}`;
 const figure = () => growing() ? paperGrowth(growCtx()) : paperChart(chartData());
 const png = () => savePng(figure(), `${file()}.png`);
 function savePng(svg, to) {
@@ -289,19 +368,19 @@ async function xlsx() {
     ...(S.cmp.length ? [{ name: N.versus, rows: [...versusRows(), [], [T.vs.howd], [T.vs.sense]] }] : []),
     { name: N.pars, rows: [[T.model, T.par, '', T.est, T.se, ...ci(T.ci), T.pv], ...S.res.ranked.flatMap(q => TEXT[q.id].p.map((p, i) => [name(q.id), plain(p[0]), p[1 + l], q.p[i], q.se?.[i], q.lo?.[i], q.hi?.[i], q.pv?.[i]]))] },
     { name: N.curve, rows: [[X, `${Y} (${name(r.id)})`, ...ci(T.ci95), ...ci(T.pi95)], ...Array.from({ length: 201 }, (_, i) => { const v = valueAt(m, r, c.lo + c.L * i / 200); return [v.x, v.y, ...lim(v.y, v.mean), ...lim(v.y, v.one)]; })] },
-    { name: N.calc, rows: calc, heads }, ...(g ? [{ name: N.growth, rows: growthRows(growCtx()), heads: [] }] : []),
+    { name: N.calc, rows: calc, heads }, ...(g ? [{ name: N.growth, rows: growthRows(growCtx()), heads: [] }] : []), ...(projection().bad ? [] : [{ name: PROJ[S.lang].sheet, ...projSheet(projCtx()) }]),
   ];
   save((await import('./planilha.js')).write(sheets), `ppm-${S.sel}.xlsx`);
 }
 const b64 = { enc: s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), dec: s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))) };
 const ACTIONS = {
   png, svg: () => save(new Blob([figure()], { type: 'image/svg+xml' }), `${file()}.svg`), xlsx, csv: () => save(new Blob([csv()], { type: 'text/csv;charset=utf-8' }), growing() ? `${file()}.csv` : 'ppm.csv'), print: () => window.print(),
-  link: () => copy(`${location.origin}${location.pathname}?lang=${S.lang}#d=${b64.enc(JSON.stringify({ x: S.x, y: S.y, g: S.gen ?? undefined, u: S.use === 'all' ? undefined : S.use, f: S.final ?? undefined, p: [...S.points, ...S.out].sort((a, b) => a[2] - b[2]).flatMap(p => [p[0], p[1]]), o: S.out.length ? [...S.points, ...S.out].sort((a, b) => a[2] - b[2]).flatMap((p, i) => S.out.includes(p) ? [i] : []) : undefined }))}`),
+  link: () => copy(`${location.origin}${location.pathname}?lang=${S.lang}#d=${b64.enc(JSON.stringify({ x: S.x, y: S.y, g: S.gen ?? undefined, u: S.use === 'all' ? undefined : S.use, f: S.final ?? undefined, e: extras(), p: [...S.points, ...S.out].sort((a, b) => a[2] - b[2]).flatMap(p => [p[0], p[1]]), o: S.out.length ? [...S.points, ...S.out].sort((a, b) => a[2] - b[2]).flatMap((p, i) => S.out.includes(p) ? [i] : []) : undefined }))}`),
 };
 
 /* language and events */
 function setLang(l, redraw = true) {
-  const was = en(); S.lang = l; for (const rows of [S.rows, source?.back[0], undo?.[0]]) rows?.forEach(r => r.forEach((c, j) => { r[j] = rewrite(c, was, en()); })); // the numbers already in the table change their decimal mark too
+  const was = en(); S.lang = l; for (const rows of [S.rows, source?.back[0], undo?.[0]]) rows?.forEach(r => r.forEach((c, j) => { r[j] = rewrite(c, was, en()); })); for (const k of ['at', 'aim']) if (!Number.isNaN(parse(S.proj[k], was))) S.proj[k] = rewrite(S.proj[k], was, en()); // the numbers already in the table change their decimal mark too
   try { localStorage.setItem('ppm-lang', l); } catch { /* not kept in private mode */ }
   const T = t(); document.documentElement.lang = locale(); document.title = T.title; document.querySelectorAll('[data-t]').forEach(e => { e.textContent = e.dataset.t.split('.').reduce((o, k) => o[k], T); });
   $('#langs').setAttribute('aria-label', T.lang); document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === l)); $('#dl').textContent = T.dl; $('#a11y').href = `acessibilidade.html#${l}`;
@@ -315,13 +394,18 @@ $('#final').onchange = e => setFinal(e.target.value);
 const openExample = i => { const [id, d, n] = EXAMPLES[i]; if (S.use !== 'all' && !USES[S.use].includes(id)) S.use = 'all'; load(d.map(p => p.map(cellText)), n?.[0][li()], n?.[1][li()]); };
 $('#langs').onclick = e => { const l = e.target.dataset.lang; if (l) setLang(l); };
 $('#examples').onchange = e => { if (e.target.value) openExample(+e.target.value); };
-$('#clear').onclick = () => { const old = [S.rows, S.x, S.y, S.gen]; $('#examples').value = ''; load([]); $('#rows input').focus(); undo = old; };
+$('#clear').onclick = () => { const old = snap(); $('#examples').value = ''; load([]); $('#rows input').focus(); undo = old; };
 /* a file from the computer: straight to the table when it has only two columns of numbers, otherwise the person chooses */
 let sheets = [], fileName = '';
 const typed = v => typeof v === 'number' ? cellText(v) : v;
 const pickColumns = (rows, a, b) => { const from = rows.findIndex(r => typeof r[a.i] === 'number' && typeof r[b.i] === 'number'), d = rows.slice(from).map(r => [typed(r[a.i] ?? ''), typed(r[b.i] ?? '')]).filter(r => r.some(c => c.trim())); $('#examples').value = ''; undo = null; load(from < 0 ? [] : d, a.name.slice(0, 40), b.name.slice(0, 40)); toast(t().file.got(d.length, fileName)); };
+function dated(rows) { // a column of dates written as text: in the number Excel uses for them, so that it can be x
+  const w = Math.max(0, ...rows.map(r => r.length)), out = rows.map(r => r.slice());
+  for (let c = 0; c < w; c++) { const I = rows.flatMap((r, i) => typeof r[c] === 'string' && dates([r[c]]) ? [i] : []), D = I.length > 2 && dates(I.map(i => rows[i][c]), en()); if (D) I.forEach((i, k) => { out[i][c] = D[k]; }); }
+  return out;
+}
 async function showSheet(i, first) {
-  const T = t().file, { columns } = await import('./planilha.js'), rows = await sheets[i].rows(), cols = columns(rows), from = cols.length > 2 && rows.filter(r => typeof r[cols[0].i] === 'number').every((r, k) => r[cols[0].i] === k + 1) ? 1 : 0; // a first column that only numbers the rows is not x
+  const T = t().file, { columns } = await import('./planilha.js'), rows = dated(await sheets[i].rows()), cols = columns(rows), from = cols.length > 2 && rows.filter(r => typeof r[cols[0].i] === 'number').every((r, k) => r[cols[0].i] === k + 1) ? 1 : 0; // a first column that only numbers the rows is not x
   if (first && sheets.length === 1 && cols.length === 2) { pickColumns(rows, ...cols); return true; }
   const opts = n => cols.map((c, k) => `<option value="${k}"${k === from + n ? ' selected' : ''}>${esc(c.name || T.col(c.letter))} (${c.name ? c.letter + ', ' : ''}${T.n(c.n)})</option>`).join('');
   $('#file-sheet').innerHTML = sheets.map((s, k) => `<option value="${k}"${k === i ? ' selected' : ''}>${esc(s.name)}</option>`).join(''); $('#file-sheet').parentElement.hidden = sheets.length < 2;
@@ -332,7 +416,7 @@ async function openFile(f) {
   if (!f) return; fileName = f.name;
   try {
     const P = await import('./planilha.js'); sheets = await P.open(f, parse); let at = 0;
-    for (let i = 0; i < Math.min(sheets.length, 30); i++) if (P.columns(await sheets[i].rows()).length > 1) { at = i; break; } // the first sheet with data
+    for (let i = 0; i < Math.min(sheets.length, 30); i++) if (P.columns(dated(await sheets[i].rows())).length > 1) { at = i; break; } // the first sheet with data
     if (!sheets.length) throw Error('empty'); await showSheet(at, true);
   } catch (e) { toast(t().file[e.message === 'xls' ? 'xls' : 'bad'], 6000); }
 }
@@ -351,7 +435,7 @@ $('#gen').onclick = () => {
 };
 $('#gen-no').onclick = () => $('#gen-box').close();
 $('#gen-box form').onsubmit = e => {
-  const from = source ?? { res: S.res, points: S.points, back: [S.rows, S.x, S.y, S.gen] }, id = $('#gen-model').value, [lo, hi, n, noise] = ['lo', 'hi', 'n', 'noise'].map(k => number($(`#gen-${k}`).value)), r = from.res.ranked.find(q => q.id === id);
+  const from = source ?? { res: S.res, points: S.points, back: snap() }, id = $('#gen-model').value, [lo, hi, n, noise] = ['lo', 'hi', 'n', 'noise'].map(k => number($(`#gen-${k}`).value)), r = from.res.ranked.find(q => q.id === id);
   const bad = !(hi > lo) ? 'range' : !(Number.isInteger(n) && n >= MIN && n <= MAX) ? 'n' : !(noise >= 0 && noise <= 100) ? 'noise' : null, pts = bad ? [] : generate(curve(r), lo, hi, n, noise);
   if (bad || pts.length < MIN) { e.preventDefault(); $('#gen-bad').textContent = t().genbad[bad ?? 'none']; return $(`#gen-${{ range: 'hi', none: 'lo' }[bad ?? 'none'] ?? bad}`).focus(); }
   $('#examples').value = ''; undo = null; load(pts.map(p => p.map(cellText)), S.x, S.y, id); source = { ...from, sel: id, lo, hi }; $('#ungen').hidden = false;
@@ -362,6 +446,10 @@ document.addEventListener('keydown', e => { if (undo && (e.ctrlKey || e.metaKey)
 $('#menu').onclick = e => { const b = e.target.closest('[data-do]'); if (b) { $('#menu').hidePopover(); ACTIONS[b.dataset.do](); } };
 for (const k of ['x', 'y']) $(`#${k}name`).oninput = e => { S[k] = e.target.value; names(); if (S.state === 'ok') { drawChart(); showDetail(); } };
 $('#rows').addEventListener('click', e => { const i = e.target.dataset.off; if (i !== undefined) toggle(+i); });
+$('#check').onclick = e => {
+  const { see, out, days } = e.target.dataset; if (days) return toDays(); if (out) { toggle(+out); return $('#count').scrollIntoView({ block: 'nearest' }); } if (!see) return;
+  const cell = $(`#rows input[data-r="${see}"][data-c="1"]`); cell?.scrollIntoView({ block: 'center', inline: 'nearest' }); cell?.focus({ preventScroll: true }); cell?.select();
+};
 $('#count').onclick = e => { if (e.target.id !== 'keepall') return; S.rows.forEach(r => { r.off = false; }); drawRows(); changed(0); };
 $('#rows').addEventListener('input', e => {
   const { r, c } = e.target.dataset, v = e.target.value; undo = null; S.rows[r][c] = v; S.over = false;
@@ -379,7 +467,7 @@ document.querySelector('.grid').addEventListener('paste', e => {
   let r = +(e.target.dataset.r ?? 0), c = +(e.target.dataset.c ?? 0); const wide = g.some(q => q.length > 1), first = g[0];
   if (wide) c = 0;
   if (first.every(v => v && Number.isNaN(number(v))) && g.length > 1) { g.shift(); if (wide) { [S.x, S.y] = first; $('#xname').value = S.x; $('#yname').value = S.y ?? ''; S.y ??= ''; } else { S[c ? 'y' : 'x'] = first[0]; $(c ? '#yname' : '#xname').value = first[0]; } names(); }
-  if (wide && r === 0) { S.rows = []; S.gen = source = null; $('#ungen').hidden = true; } // a full paste at the top replaces what was there
+  if (wide && r === 0) { S.rows = []; S.gen = source = null; restore(); $('#ungen').hidden = true; } // a full paste at the top replaces what was there
   S.over = r + g.length > MAX;
   g.slice(0, MAX - r).forEach((q, i) => { const k = r + i; while (S.rows.length <= k) S.rows.push(['', '']); if (wide) S.rows[k] = Object.assign([q[0] ?? '', q[1] ?? ''], { off: S.rows[k].off }); else S.rows[k][c] = q[0]; });
   $('#examples').value = ''; drawRows(); changed(0);
@@ -390,9 +478,10 @@ $('#result').addEventListener('change', e => {
   else if (band) { S.band[band] = e.target.checked; drawChart(); $(`[data-band=${band}]`).focus({ preventScroll: true }); }
   else if (calc === 'base') { S.calc.base = e.target.value; drawCalc(); drawChart(); }
 });
-$('#result').addEventListener('input', e => { const k = e.target.dataset.calc; if (k && k !== 'base') { S.calc[k] = e.target.value; drawCalc(); if (k === 'part') drawChart(); } });
+$('#result').addEventListener('input', e => { const q = e.target.dataset.proj; if (q) { S.proj[q] = e.target.value; keep(); drawProj($('.detail'), projCtx()); return drawChart(); } const k = e.target.dataset.calc; if (k && k !== 'base') { S.calc[k] = e.target.value; drawCalc(); if (k === 'part') drawChart(); } });
 $('#result').addEventListener('click', e => {
   if (e.target.dataset.final !== undefined) { setFinal(e.target.dataset.final); return $('#final').focus({ preventScroll: true }); }
+  if (e.target.dataset.better) { pick(e.target.dataset.better); return $('#proj-at')?.focus({ preventScroll: true }); }
   if (e.target.dataset.use) return setUse(e.target.dataset.use);
   if (e.target.dataset.off !== undefined) return toggle(+e.target.dataset.off);
   if (e.target.id === 'rate-png') return savePng(ratePaper(rateCtx()), `ppm-${S.sel}-${RATE[S.lang].file}.png`);
@@ -418,7 +507,7 @@ const ask = new URLSearchParams(location.search).get('lang') ?? saved('ppm-lang'
 setLang(LANGS.includes(ask) ? ask : 'en', false);
 let start = null;
 try {
-  if (location.hash.startsWith('#d=')) { const d = JSON.parse(b64.dec(location.hash.slice(3))), p = d.p.map(Number); if (p.every(Number.isFinite)) start = [Array.from({ length: p.length / 2 }, (_, i) => [cellText(p[2 * i]), cellText(p[2 * i + 1])]), String(d.x ?? ''), String(d.y ?? ''), d.g]; d.o?.forEach(i => { if (start?.[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; if (BY_ID[d.f]) S.final = d.f; history.replaceState(null, '', location.pathname + location.search); }
-  else { const d = JSON.parse(saved(KEY)); if (d?.rows?.length) start = [d.rows.map(r => r.map(c => rewrite(String(c ?? ''), d.l === 'en', en()))), d.x, d.y, d.g]; if (start) { d.o?.forEach(i => { if (start[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; } if (BY_ID[d?.f]) S.final = d.f; }
+  if (location.hash.startsWith('#d=')) { const d = JSON.parse(b64.dec(location.hash.slice(3))), p = d.p.map(Number); if (p.every(Number.isFinite)) start = [Array.from({ length: p.length / 2 }, (_, i) => [cellText(p[2 * i]), cellText(p[2 * i + 1])]), String(d.x ?? ''), String(d.y ?? ''), d.g, d.e]; d.o?.forEach(i => { if (start?.[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; if (BY_ID[d.f]) S.final = d.f; history.replaceState(null, '', location.pathname + location.search); }
+  else { const d = JSON.parse(saved(KEY)); if (d?.rows?.length) start = [d.rows.map(r => r.map(c => rewrite(String(c ?? ''), d.l === 'en', en()))), d.x, d.y, d.g, d.e]; if (start) { d.o?.forEach(i => { if (start[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; } if (BY_ID[d?.f]) S.final = d.f; }
 } catch { /* broken link or storage: open the example */ }
 if (start) load(...start); else { $('#examples').value = '0'; openExample(0); }

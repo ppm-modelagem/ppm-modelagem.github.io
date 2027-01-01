@@ -23,6 +23,8 @@ export const RATE = {
 const ONE = { dias: 'dia', semanas: 'semana', meses: 'mês', anos: 'ano', horas: 'hora', minutos: 'minuto', days: 'day', weeks: 'week', months: 'month', years: 'year', hours: 'hour', minutes: 'minute', 'días': 'día', 'años': 'año' };
 const plain = name => { const s = name.trim().toLowerCase(); return ONE[s] || Object.values(ONE).includes(s) ? s : ''; }, within = name => /\((?!\d+ )([^()]{1,16})\)\s*$/.exec(name)?.[1].trim() ?? plain(name), one = u => u.includes('%') ? '' : ONE[u.toLowerCase()] ?? u;
 
+export { within }; export const several = u => Object.keys(ONE).find(k => ONE[k] === u) ?? u; // a column called Dia: 20 dias
+
 // c: { m, r, lo, hi, step: what was typed, T, X, Y (names of the axes), number, fmt, pct, num, cellText }
 export const stepOf = c => c.step.trim() ? c.number(c.step) : stepFor(c.hi - c.lo);
 export const rowsOf = c => { const s = stepOf(c); return s > 0 ? schedule(c.m, c.r.p, c.lo, c.hi, s) : null; };
@@ -31,7 +33,7 @@ export function rateData(c) {
   const { T, m, r, lo } = c, rows = rowsOf(c) ?? [], end = rows.at(-1)?.x ?? c.hi, ux = one(within(c.X)), uy = within(c.Y), unit = within(c.X), rate = ux && uy ? `${uy}/${ux}` : '', v = speed(m, r.p, lo, c.hi);
   const bars = rows.slice(1).map((q, i) => ({ a: rows[i].x, b: q.x, v: q.mean, row: q })).filter(q => Number.isFinite(q.v)), P = Array.from({ length: 301 }, (_, i) => { const x = lo + (end - lo) * i / 300; return [x, m.f(x, r.p), v(x)]; });
   const most = Math.max(...P.map(p => Math.abs(p[1])).filter(Number.isFinite)), rel = P.map(([x, y, s]) => [x, y > .02 * most && Number.isFinite(s) ? s / y : null]), best = bars.reduce((a, q) => Math.abs(q.v) > Math.abs(a) ? q.v : a, 0);
-  return { bars, rel, lo, hi: end, rate, ux: Object.values(ONE).includes(unit) ? '' : unit, names: [rate ? T.bar(c.Y.replace(/\s*\([^()]*\)\s*$/, '') || c.Y, ` (${rate})`) : T.bar(c.Y, ` ${T.each}`), T.rgr + (ux ? ` (%/${ux})` : '')], xName: c.X, num: c.num, pct: s => c.num(+(s * 100).toPrecision(6)) + '%', label: `${T.h}: ${c.X}, ${c.Y}`, top: c.num(+best.toPrecision(4)), cut: rel.some(p => p[1] === null) };
+  return { bars, rel, lo, hi: end, rate, ux: several(unit), names: [rate ? T.bar(c.Y.replace(/\s*\([^()]*\)\s*$/, '') || c.Y, ` (${rate})`) : T.bar(c.Y, ` ${T.each}`), T.rgr + (ux ? ` (%/${ux})` : '')], xName: c.X, num: c.num, pct: s => c.num(+(s * 100).toPrecision(6)) + '%', label: `${T.h}: ${c.X}, ${c.Y}`, top: c.num(+best.toPrecision(4)), cut: rel.some(p => p[1] === null) };
 }
 export const ratePart = c => `<div class="part"><h3>${c.T.h}</h3><div class="calc-in"><label class="field"><span>${esc(c.T.step(c.X))}</span><input id="calc-step" data-calc="step" value="${esc(c.step)}" placeholder="${esc(c.cellText(stepFor(c.hi - c.lo)))}" inputmode="decimal" class="short" autocomplete="off"></label></div>
   <figure id="calc-rate" hidden><div class="rateplot"></div><figcaption class="small"></figcaption><button type="button" class="btn ghost" id="rate-png">${c.T.png}</button></figure><div id="calc-tab" aria-live="polite"></div></div>`;
