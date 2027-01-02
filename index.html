@@ -49,6 +49,7 @@
     <div class="data-head"><h2 id="h-data" data-t="data"></h2><button type="button" class="link" id="clear" data-t="clear"></button></div>
     <label class="field"><span data-t="example"></span><select id="examples"></select></label>
     <button type="button" class="btn ghost" id="open" data-t="open"></button><input type="file" id="file" accept=".xlsx,.xlsm,.csv,.txt,.tsv,.xls" hidden>
+    <button type="button" class="btn ghost" id="live" data-t="live"></button><div class="feed" id="feed" hidden></div>
     <p class="hint"><span data-t="paste"></span> <span data-t="drophint"></span></p>
     <div class="grid-wrap" tabindex="-1">
       <table class="grid"><thead><tr><th scope="col"><span class="sr" data-t="row"></span></th><th scope="col"><input id="xname" maxlength="40" autocomplete="off"></th><th scope="col"><input id="yname" maxlength="40" autocomplete="off"></th></tr></thead><tbody id="rows"></tbody></table>
@@ -85,8 +86,9 @@
 <dialog id="file-box" class="box" aria-labelledby="file-h">
   <form method="dialog">
     <h2 id="file-h" data-t="file.h"></h2>
-    <p class="hint" data-t="file.d"></p>
+    <p class="hint" id="file-d" data-t="file.d"></p>
     <label class="field"><span data-t="file.sheet"></span><select id="file-sheet"></select></label>
+    <label class="field" id="file-dec" hidden><span></span><select></select></label>
     <div id="file-cols"><label class="field"><span>x</span><select id="file-x"></select></label><label class="field"><span>y</span><select id="file-y"></select></label></div>
     <p class="bad" id="file-bad" role="alert"></p>
     <div class="pair"><button type="submit" class="btn" id="file-go" data-t="file.go"></button><button type="button" class="btn ghost" id="file-no" data-t="cancel"></button></div>

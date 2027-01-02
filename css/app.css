@@ -210,3 +210,10 @@ math { font-family: var(--math); } td math, th math { font-size: 1.15em; }
 @media print { .check { display: none; } .chip { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 .chip.above, .chip.below { background: #e3e8ee; } @media (max-width: 640px) { #proj-more .t { font-size: .8125rem; } #proj-more .t :is(th, td) { padding-inline: .2rem; } }
 .bands[hidden] { display: none; } .data > :is(.btn, .field, .count, .gen, .hint) { flex: none; } @media (max-width: 359px) { #proj-more .t { font-size: .75rem; } #proj-more .t :is(th, td) { padding-inline: .1rem; } }
+
+/* data read from a link */
+#live { margin-top: -.4rem; } .feed { flex: none; font-size: var(--t1); color: var(--ink-2); padding: .55rem .7rem; border: 1px solid var(--pen-line); border-radius: 6px; background: var(--paper); } .feed b { color: var(--ink); } .feed p + p { margin-top: .25rem; } .feed-acts { display: flex; flex-wrap: wrap; gap: 0 1rem; } .feed .link { padding: .2rem 0; }
+.live .grid tbody input { cursor: default; } .live .hint [data-t=paste] { display: none; }
+.link-how { font-size: var(--t1); color: var(--ink-2); } .link-how h3 { font-size: var(--t1); color: var(--ink); } .link-how ul { padding-left: 1.1rem; } .link-how li + li { margin-top: .25rem; } .bad:empty { display: none; }
+@media (max-width: 899px) { #live { margin-top: 0; } .feed .link { min-height: 44px; } } @media (max-width: 360px) { .box .pair { grid-template-columns: minmax(0, 1fr); } } @media print { .feed { display: none; } }
+@media screen and (min-width: 900px) { .data { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--pen-line) transparent; } } /* on a low window, the end of the panel can be reached */

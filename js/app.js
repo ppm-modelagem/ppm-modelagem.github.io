@@ -39,7 +39,7 @@ const en = () => S.lang === 'en', number = s => parse(s, en());
 const cellText = v => String(v).replace('.', S.lang === 'en' ? '.' : ',');
 
 /* data table */
-const rowHTML = (r, i) => `<tr${r.off ? ' class="off"' : ''}><th scope="row"><button type="button" tabindex="-1" data-off="${i}" aria-pressed="${!!r.off}" aria-label="${esc(t().offrow(i + 1))}">${i + 1}</button></th>${[0, 1].map(j => `<td><input inputmode="decimal" autocomplete="off" data-r="${i}" data-c="${j}" aria-label="${esc(axis(j ? 'y' : 'x'))}, ${t().row} ${i + 1}" value="${esc(r[j])}"${r[j].trim() && Number.isNaN(number(r[j])) ? ' aria-invalid="true"' : ''}></td>`).join('')}</tr>`;
+const rowHTML = (r, i) => `<tr${r.off ? ' class="off"' : ''}><th scope="row"><button type="button" tabindex="-1" data-off="${i}" aria-pressed="${!!r.off}" aria-label="${esc(t().offrow(i + 1))}">${i + 1}</button></th>${[0, 1].map(j => `<td><input inputmode="decimal" autocomplete="off" data-r="${i}" data-c="${j}" aria-label="${esc(axis(j ? 'y' : 'x'))}, ${t().row} ${i + 1}" value="${esc(r[j])}"${r[j].trim() && Number.isNaN(number(r[j])) ? ' aria-invalid="true"' : ''}${live() ? ' readonly' : ''}></td>`).join('')}</tr>`;
 function drawRows() {
   while (S.rows.length < 12 || (S.rows.length < MAX && S.rows.at(-1).some(c => c.trim()))) S.rows.push(['', '']);
   $('#rows').innerHTML = S.rows.map(rowHTML).join('');
@@ -72,7 +72,7 @@ const snap = () => [S.rows.map(r => Object.assign(r.slice(), { off: r.off })), S
 function toDays() { // the dates of x become days since the first one; the date itself is kept, for the projection
   const I = S.rows.flatMap((r, i) => r[0].trim() ? [i] : []), X = I.map(i => S.rows[i][0]), D = dates(X, en()) ?? X.map(number); if (!D.every(Number.isFinite)) return;
   const old = snap(), first = Math.min(...D), C = CHECK[S.lang]; I.forEach((i, k) => { S.rows[i][0] = cellText(+(D[k] - first).toFixed(6)); }); S.day0 = Math.floor(first);
-  if (/^(x|data|datas|date|dates|fecha|fechas|dia|day|d[ií]a)?$/i.test(S.x.trim())) { S.x = C.dayname; $('#xname').value = S.x; names(); } S.sel = null; S.cmp = []; S.proj.at = ''; drawRows(); changed(0); undo = old; toast(C.converted(day(0)), 5000);
+  if (/^(x|data|datas|date|dates|fecha|fechas|dia|day|d[ií]a)?$/i.test(S.x.trim())) { S.x = C.dayname; $('#xname').value = S.x; names(); } S.sel = null; S.cmp = []; S.proj.at = ''; if (live()) { feed.days = true; keepFeed(); } drawRows(); changed(0); undo = live() ? null : old; toast(live() ? C.converted(day(0)).replace(/ Ctrl.*/, '') : C.converted(day(0)), 5000);
 }
 const extras = () => { const e = { ...(S.day0 !== null && { o: S.day0 }), ...(S.proj.at && { a: S.proj.at }), ...(S.proj.aim && { m: S.proj.aim }) }; return Object.keys(e).length ? e : undefined; };
 function restore(e) { const text = v => typeof v === 'string' ? v.slice(0, 16) : ''; S.day0 = Number.isFinite(e?.o) ? e.o : null; S.proj = { at: text(e?.a), aim: text(e?.m) }; }
@@ -89,6 +89,7 @@ function changed(delay = 200) {
 }
 function keep() { try { localStorage.setItem(KEY, JSON.stringify({ l: S.lang, x: S.x, y: S.y, g: S.gen, u: S.use, f: S.final ?? undefined, e: extras(), ...kept() })); } catch { /* private mode: the data stay on the page only */ } }
 function load(rows, x = '', y = '', g = null, more = undefined) {
+  if (live()) unlink(true); // other data take the place of those of the link
   restore(more);
   S.gen = TEXT[g] ? g : null; source = null; $('#ungen').hidden = true;
   S.over = rows.length > MAX; S.rows = rows.slice(0, MAX).map(r => Object.assign([String(r[0] ?? ''), String(r[1] ?? '')], { off: !!r.off })); S.x = x; S.y = y; S.sel = null; S.cmp = [];
@@ -387,7 +388,7 @@ function setLang(l, redraw = true) {
   for (const k of ['x', 'y']) { const i = $(`#${k}name`); i.placeholder = k; i.setAttribute('aria-label', T[k + 'name']); }
   $('#examples').innerHTML = `<option value="">${T.choose}</option>` + [false, true].map(own => `<optgroup label="${T[own ? 'newex' : 'oldex']}">${EXAMPLES.map(([id, d, n], i) => !!n === own ? `<option value="${i}">${name(id)}, ${T.sheet(d.length)}</option>` : '').join('')}</optgroup>`).join('');
   menu();
-  drawFinal(); if (redraw) { drawRows(); count(); render(); }
+  drawFinal(); if (redraw) { drawFeed(); drawRows(); count(); render(); }
 }
 function menu() { const T = t(), G = S.view === 'growth' ? { pngd: GROW[S.lang].pngd, csvd: GROW[S.lang].csvd } : {}; $('#menu').innerHTML = ['png', 'svg', 'xlsx', 'csv', 'print', 'link'].map(k => `<button type="button" data-do="${k}"><b>${T[k]}</b><span>${G[k + 'd'] ?? T[k + 'd']}</span></button>`).join(''); }
 $('#final').onchange = e => setFinal(e.target.value);
@@ -398,22 +399,23 @@ $('#clear').onclick = () => { const old = snap(); $('#examples').value = ''; loa
 /* a file from the computer: straight to the table when it has only two columns of numbers, otherwise the person chooses */
 let sheets = [], fileName = '';
 const typed = v => typeof v === 'number' ? cellText(v) : v;
-const pickColumns = (rows, a, b) => { const from = rows.findIndex(r => typeof r[a.i] === 'number' && typeof r[b.i] === 'number'), d = rows.slice(from).map(r => [typed(r[a.i] ?? ''), typed(r[b.i] ?? '')]).filter(r => r.some(c => c.trim())); $('#examples').value = ''; undo = null; load(from < 0 ? [] : d, a.name.slice(0, 40), b.name.slice(0, 40)); toast(t().file.got(d.length, fileName)); };
+const pickColumns = (rows, a, b) => { if (coming) return startFeed(a, b); const from = rows.findIndex(r => typeof r[a.i] === 'number' && typeof r[b.i] === 'number'), d = rows.slice(from).map(r => [typed(r[a.i] ?? ''), typed(r[b.i] ?? '')]).filter(r => r.some(c => c.trim())); $('#examples').value = ''; undo = null; load(from < 0 ? [] : d, a.name.slice(0, 40), b.name.slice(0, 40)); toast(t().file.got(d.length, fileName)); };
 function dated(rows) { // a column of dates written as text: in the number Excel uses for them, so that it can be x
   const w = Math.max(0, ...rows.map(r => r.length)), out = rows.map(r => r.slice());
   for (let c = 0; c < w; c++) { const I = rows.flatMap((r, i) => typeof r[c] === 'string' && dates([r[c]]) ? [i] : []), D = I.length > 2 && dates(I.map(i => rows[i][c]), en()); if (D) I.forEach((i, k) => { out[i][c] = D[k]; }); }
   return out;
 }
 async function showSheet(i, first) {
-  const T = t().file, { columns } = await import('./planilha.js'), rows = dated(await sheets[i].rows()), cols = columns(rows), from = cols.length > 2 && rows.filter(r => typeof r[cols[0].i] === 'number').every((r, k) => r[cols[0].i] === k + 1) ? 1 : 0; // a first column that only numbers the rows is not x
-  if (first && sheets.length === 1 && cols.length === 2) { pickColumns(rows, ...cols); return true; }
+  const T = t().file, W = coming && Lk.WORDS[S.lang], { columns } = await import('./planilha.js'), rows = dated(await sheets[i].rows()), cols = columns(rows), from = cols.length > 2 && rows.filter(r => typeof r[cols[0].i] === 'number').every((r, k) => r[cols[0].i] === k + 1) ? 1 : 0; // a first column that only numbers the rows is not x
+  $('#file-d').textContent = W ? W.cold : T.d; $('#file-dec').hidden = !W || coming.dec === null; if (W) { $('#file-dec span').textContent = W.dec; $('#file-dec select').innerHTML = [[',', W.comma], ['.', W.point]].map(([v, n]) => `<option value="${v}"${v === coming.dec ? ' selected' : ''}>${n}</option>`).join(''); }
+  if (first && sheets.length === 1 && cols.length === 2 && !(W && coming.dec !== null)) { pickColumns(rows, ...cols); return true; }
   const opts = n => cols.map((c, k) => `<option value="${k}"${k === from + n ? ' selected' : ''}>${esc(c.name || T.col(c.letter))} (${c.name ? c.letter + ', ' : ''}${T.n(c.n)})</option>`).join('');
   $('#file-sheet').innerHTML = sheets.map((s, k) => `<option value="${k}"${k === i ? ' selected' : ''}>${esc(s.name)}</option>`).join(''); $('#file-sheet').parentElement.hidden = sheets.length < 2;
   $('#file-x').innerHTML = opts(0); $('#file-y').innerHTML = opts(1); const ok = cols.length > 1; $('#file-cols').hidden = !ok; $('#file-go').disabled = !ok; $('#file-bad').textContent = ok ? '' : T.none;
   showSheet.now = { rows, cols }; if (!$('#file-box').open) $('#file-box').showModal();
 }
 async function openFile(f) {
-  if (!f) return; fileName = f.name;
+  if (!f) return; fileName = f.name; coming = null;
   try {
     const P = await import('./planilha.js'); sheets = await P.open(f, parse); let at = 0;
     for (let i = 0; i < Math.min(sheets.length, 30); i++) if (P.columns(dated(await sheets[i].rows())).length > 1) { at = i; break; } // the first sheet with data
@@ -424,9 +426,55 @@ $('#open').onclick = () => $('#file').click();
 $('#file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
 $('#file-sheet').onchange = e => showSheet(+e.target.value);
 $('#file-no').onclick = () => $('#file-box').close();
+const oneEach = () => { $('#file-go').disabled = $('#file-cols').hidden || $('#file-x').value === $('#file-y').value; }; $('#file-cols').onchange = oneEach; // x and y are not the same column
 $('#file-box form').onsubmit = () => { const { rows, cols } = showSheet.now; pickColumns(rows, cols[$('#file-x').value], cols[$('#file-y').value]); };
+$('#file-dec select').onchange = e => { const C = showSheet.now.cols, want = C.length > 1 ? ['x', 'y'].map(k => C[$(`#file-${k}`).value].i) : coming.want; coming = { ...coming, ...coming.again(e.target.value), want }; /* with the wrong mark there may be no columns to choose: the choice waits */ sheets = [{ name: '', rows: async () => coming.rows }]; showSheet(0).then(() => { const at = want?.map(i => showSheet.now.cols.findIndex(c => c.i === i)); if (at && !at.includes(-1)) { $('#file-x').value = at[0]; $('#file-y').value = at[1]; } oneEach(); $('#file-dec select').focus(); }); };
 const pane = $('.data'); pane.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); pane.classList.add('drop'); } }); pane.addEventListener('dragleave', e => { if (!pane.contains(e.relatedTarget)) pane.classList.remove('drop'); });
 pane.addEventListener('drop', e => { pane.classList.remove('drop'); if (e.dataTransfer.files[0]) { e.preventDefault(); openFile(e.dataTransfer.files[0]); } });
+/* data read from a link again and again (js/link.js): the same window chooses the columns, and the table follows the link until it is turned off */
+// feed: { url, dec, x, y: the two columns as { i, head }, days: x counts days since the first one, t: the last reading, mean }; coming: the answer of a link whose columns are being chosen
+const FEED = 'ppm-link', EVERY = 6e4; let Lk = null, Box = null, feed = null, coming = null, reading = false, typedAt = 0;
+function live() { return !!feed; }
+const linked = async () => { [Lk, Box] = await Promise.all([import('./link.js'), import('./linkbox.js')]); }, home = () => en() ? '.' : ',';
+function keepFeed() { try { if (feed) localStorage.setItem(FEED, JSON.stringify({ ...feed, failed: undefined })); else localStorage.removeItem(FEED); } catch { /* not kept in private mode */ } }
+const clock = v => new Intl.DateTimeFormat(locale(), { ...(new Date(v).toDateString() === new Date().toDateString() ? {} : { day: '2-digit', month: '2-digit' }), hour: '2-digit', minute: '2-digit' }).format(v);
+function drawFeed() { const on = live() && !!Box; $('.data').classList.toggle('live', on); $('#feed').hidden = !on; $('#live').hidden = on; $('#feed').innerHTML = on ? Box.state(S.lang, feed, clock) : ''; }
+function feedRows(f, { rows, dated: D }) { // the chosen columns of an answer -> { rows: text of the cells, day0, mean }
+  const at = [f.x, f.y].map(c => Lk.place(rows, c)), num = v => typeof v === 'number' ? v : null; if (at.some(i => i < 0)) throw Error('cols');
+  let d = rows.map(r => at.map(i => num(r[i]))).filter(r => r[0] !== null && r[1] !== null), day0 = null; if (!d.length) throw Error('empty');
+  const days = f.days || D.includes(at[0]), q = Lk.thin(d, MAX, days); d = q.rows;
+  if (days) { const first = d.reduce((a, r) => Math.min(a, r[0]), Infinity); day0 = Math.floor(first); d = d.map(r => [+(r[0] - first).toFixed(6), r[1]]); }
+  return { rows: d.map(r => r.map(cellText)), day0, mean: q.mean };
+}
+async function openLink(url = '') {
+  try { await linked(); } catch (e) { console.error(e); return toast(t().file.bad, 6000); }
+  Box.ask(S.lang, url, async (u, still) => {
+    const got = await Lk.read(u, home()), { columns } = await import('./planilha.js'); if (!still()) return; if (columns(got.rows).length < 2) throw Error('empty');
+    coming = { ...got, url: u }; fileName = ''; sheets = [{ name: '', rows: async () => coming.rows }]; await showSheet(0, true);
+  });
+}
+function startFeed(a, c) {
+  const col = q => ({ i: q.i, head: q.name.slice(0, 200) }), f = { url: coming.url, dec: coming.dec, x: col(a), y: col(c), days: coming.dated.includes(a.i), t: Date.now(), mean: null }, q = feedRows(f, coming); coming = null; f.mean = q.mean;
+  $('#examples').value = ''; undo = null; load(q.rows, f.days ? CHECK[S.lang].dayname : a.name.slice(0, 40), c.name.slice(0, 40), null, q.day0 === null ? undefined : { o: q.day0 });
+  feed = f; keepFeed(); drawFeed(); drawRows(); toast(Lk.WORDS[S.lang].started(q.rows.length), 4000);
+}
+function unlink(other) { if (!feed) return; feed = null; keepFeed(); drawFeed(); if (!other) drawRows(); if (Lk) toast(Lk.WORDS[S.lang][other ? 'left' : 'stopped'], 4000); }
+async function poll(loud) {
+  if (!feed || reading || (!loud && Date.now() - typedAt < 15e3)) return; reading = true; const f = feed; let q = null, bad = null; // not under the fingers of who is typing: the next time
+  try { if (!Lk) await linked(); q = feedRows(f, await Lk.read(f.url, home(), f.dec ?? undefined)); } catch (e) { bad = Lk?.why(e) ?? 'net'; }
+  reading = false; if (feed !== f) return; f.failed = bad; let news = false; if (q) { f.t = Date.now(); f.mean = q.mean; news = follow(q); }
+  keepFeed(); if (Box) { drawFeed(); if (loud) { $('[data-feed="now"]')?.focus({ preventScroll: true }); if (!bad) toast(Lk.WORDS[S.lang][news ? 'fresh' : 'same']); } }
+}
+function follow(q) { // the new rows take the place of the old ones; the curve chosen, the names and the points left out stay. false: nothing new
+  const { rows: was } = kept(), id = r => r[0] + '|' + r[1], flat = L => L.map(id).join('\n'), count = {}; if (flat(was) === flat(q.rows)) return false;
+  for (const r of was) if (r.off) count[id(r)] = (count[id(r)] ?? 0) + 1;
+  S.over = q.rows.length > MAX; S.rows = q.rows.slice(0, MAX).map(r => { const off = count[id(r)] > 0; if (off) count[id(r)]--; return Object.assign(r, { off }); });
+  S.gen = null; S.day0 = q.day0; undo = null; drawRows(); changed(0); return true;
+}
+$('#live').onclick = () => openLink();
+$('#feed').onclick = e => { const k = e.target.dataset.feed; if (k === 'now') poll(true); else if (k === 'change') openLink(feed.url); else if (k === 'stop') { unlink(); $('#live').focus(); } };
+document.addEventListener('input', () => { typedAt = Date.now(); }, true);
+setInterval(() => { if (!document.hidden) poll(); }, EVERY); document.addEventListener('visibilitychange', () => { if (!document.hidden && feed && Date.now() - feed.t > EVERY) poll(); });
 /* test data: drawn from a fitted model; the fit and the data they came from are kept, to draw again or go back */
 $('#gen').onclick = () => {
   const { res, sel, points } = source ?? S, xs = points.map(p => p[0]);
@@ -462,8 +510,9 @@ $('#rows').addEventListener('keydown', e => {
   const n = $(`#rows input[data-r="${+e.target.dataset.r + d}"][data-c="${e.target.dataset.c}"]`); if (n) { e.preventDefault(); n.focus(); n.select(); }
 });
 document.querySelector('.grid').addEventListener('paste', e => {
-  const g = pasted(cells(e.clipboardData.getData('text')), en()); if (g.length < 2 && (g[0]?.length ?? 0) < 2) return;
-  e.preventDefault(); undo = null;
+  const g = pasted(cells(e.clipboardData.getData('text')), en()); if (g.length < 2 && (g[0]?.length ?? 0) < 2 && !live()) return;
+  if (live() && g.length < 2 && e.target.dataset.r === undefined) return; // a name pasted at the top
+  e.preventDefault(); if (live()) return toast(Lk.WORDS[S.lang].lock, 5000); undo = null;
   let r = +(e.target.dataset.r ?? 0), c = +(e.target.dataset.c ?? 0); const wide = g.some(q => q.length > 1), first = g[0];
   if (wide) c = 0;
   if (first.every(v => v && Number.isNaN(number(v))) && g.length > 1) { g.shift(); if (wide) { [S.x, S.y] = first; $('#xname').value = S.x; $('#yname').value = S.y ?? ''; S.y ??= ''; } else { S[c ? 'y' : 'x'] = first[0]; $(c ? '#yname' : '#xname').value = first[0]; } names(); }
@@ -505,9 +554,13 @@ $('#howto')?.addEventListener('click', () => import('./guide.js').then(g => g.op
 const saved = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const ask = new URLSearchParams(location.search).get('lang') ?? saved('ppm-lang') ?? navigator.language.slice(0, 2);
 setLang(LANGS.includes(ask) ? ask : 'en', false);
-let start = null;
+const shared = location.hash.startsWith('#d='); let start = null;
 try {
   if (location.hash.startsWith('#d=')) { const d = JSON.parse(b64.dec(location.hash.slice(3))), p = d.p.map(Number); if (p.every(Number.isFinite)) start = [Array.from({ length: p.length / 2 }, (_, i) => [cellText(p[2 * i]), cellText(p[2 * i + 1])]), String(d.x ?? ''), String(d.y ?? ''), d.g, d.e]; d.o?.forEach(i => { if (start?.[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; if (BY_ID[d.f]) S.final = d.f; history.replaceState(null, '', location.pathname + location.search); }
   else { const d = JSON.parse(saved(KEY)); if (d?.rows?.length) start = [d.rows.map(r => r.map(c => rewrite(String(c ?? ''), d.l === 'en', en()))), d.x, d.y, d.g, d.e]; if (start) { d.o?.forEach(i => { if (start[0][i]) start[0][i].off = true; }); if (USES[d.u]) S.use = d.u; } if (BY_ID[d?.f]) S.final = d.f; }
 } catch { /* broken link or storage: open the example */ }
 if (start) load(...start); else { $('#examples').value = '0'; openExample(0); }
+try { // the link in use the last time; the address of someone else's data, opened meanwhile, takes its place
+  const f = JSON.parse(saved(FEED)); if (f && shared) localStorage.removeItem(FEED);
+  else if (f) { await linked(); if (Lk.okFeed(f) && Lk.okCol(f.x) && Lk.okCol(f.y)) { feed = { url: f.url, dec: f.dec ?? null, x: f.x, y: f.y, days: f.days === true, t: Number.isFinite(f.t) ? f.t : 0, mean: null }; drawFeed(); drawRows(); poll(); } }
+} catch { /* nothing kept, or unreadable */ }

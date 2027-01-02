@@ -12,7 +12,7 @@
 - Statistical comparison of up to three curves: extra sum of squares F test for nested models, Williams and Kloot test otherwise, with Holm adjustment.
 - For each model: parameters, standard errors, 95% confidence intervals (Student's t), p-values, R2, adjusted R2, AICc, BIC, Qm and critical chi-square.
 - Growth analysis: velocity, acceleration, inflection point, growth, maintenance and metabolic forces, growth phases, kinetic energy.
-- Input: paste from Excel, or open an .xlsx, .xlsm or .csv file. Points can be left out of the fit.
+- Input: paste from Excel, open an .xlsx, .xlsm or .csv file, or follow a link entered by the user in real time (Google Sheet, CSV or JSON), read when the page opens and every minute, with the curves fitted again. Points can be left out of the fit.
 - Output: PNG or SVG figure, Excel workbook, CSV table, printable report, link with the data.
 - All computing happens in the browser. The data are not sent anywhere.
 
